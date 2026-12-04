@@ -16,7 +16,7 @@ import numpy as np
 
 from .conventions import calendar as cal
 from .conventions import daycount
-from .schedule import unadjusted_schedule
+from .schedule import regular_dates
 from .termsheet import TermSheet
 
 
@@ -30,15 +30,29 @@ class CompiledBond:
     # accrual periods (unadjusted), one entry per coupon
     accrual_start: np.ndarray  # datetime64[D]
     accrual_end: np.ndarray  # datetime64[D]
+    # reference (regular coupon) period of each accrual period: equal to it,
+    # except a front stub, whose reference is the notional regular period
+    # containing it. Contiguous. Only ACT/ACT ICMA uses them.
+    ref_start: np.ndarray  # datetime64[D]
+    ref_end: np.ndarray  # datetime64[D]
     # cash flows, merged by payment date, strictly increasing dates
     pay_dates: np.ndarray  # datetime64[D]
     amounts: np.ndarray  # float64
+    # index of the reference period containing each payment date (a rolled
+    # payment can leave its own accrual period); lets the batch engine skip a
+    # per-bond search
+    pay_ref_index: np.ndarray  # int64
     # cum_yf[k] = sum of year fractions pay_dates[0]->...->pay_dates[k]; cum_yf[0] = 0
     cum_yf: np.ndarray  # float64
 
     @property
     def maturity(self) -> np.datetime64:
         return self.pay_dates[-1]
+
+    def year_fraction(self, start, end) -> np.ndarray:
+        """Year fraction in this bond's day count, with its reference periods."""
+        dc = daycount.get(self.day_count)
+        return dc.year_fraction(start, end, self.ref_start, self.ref_end, self.frequency)
 
 
 def _freeze(a: np.ndarray) -> np.ndarray:
@@ -50,11 +64,15 @@ def _freeze(a: np.ndarray) -> np.ndarray:
 def compile_bond(ts: TermSheet) -> CompiledBond:
     dc = daycount.get(ts.day_count)
     calendar = cal.load(ts.calendar)
-    sched = unadjusted_schedule(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
+    regular = regular_dates(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
+    sched = [ts.issue_date] + regular[1:]
 
     starts = np.array(sched[:-1], dtype="datetime64[D]")
     ends = np.array(sched[1:], dtype="datetime64[D]")
-    coupons = ts.face_value * ts.coupon_rate * dc.year_fraction(starts, ends)
+    ref_start = np.array(regular[:-1], dtype="datetime64[D]")
+    ref_end = np.array(regular[1:], dtype="datetime64[D]")
+    refs = (ref_start, ref_end, ts.frequency)
+    coupons = ts.face_value * ts.coupon_rate * dc.year_fraction(starts, ends, *refs)
 
     pay = [cal.adjust(d, ts.coupon_roll, calendar) for d in sched[1:-1]]
     pay.append(cal.adjust(sched[-1], ts.redemption_roll, calendar))
@@ -68,7 +86,7 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
 
     steps = np.zeros(len(uniq))
     if len(uniq) > 1:
-        steps[1:] = dc.year_fraction(uniq[:-1], uniq[1:])
+        steps[1:] = dc.year_fraction(uniq[:-1], uniq[1:], *refs)
 
     return CompiledBond(
         id=ts.id,
@@ -78,7 +96,10 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
         coupon_rate=ts.coupon_rate,
         accrual_start=_freeze(starts),
         accrual_end=_freeze(ends),
+        ref_start=_freeze(ref_start),
+        ref_end=_freeze(ref_end),
         pay_dates=_freeze(uniq),
         amounts=_freeze(merged),
+        pay_ref_index=_freeze(daycount.reference_period_index(uniq, ref_start).astype(np.int64)),
         cum_yf=_freeze(np.cumsum(steps)),
     )

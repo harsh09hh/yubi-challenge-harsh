@@ -4,10 +4,16 @@ import numpy as np
 import pytest
 
 from bondengine.conventions import daycount
+from bondengine.schedule import add_months
+
+# Semi-annual reference periods 1999-2045. Only ACT/ACT ICMA reads them; every
+# other convention ignores them, so the tests below can pass them to all.
+_GRID = np.array([add_months(date(1999, 1, 15), 6 * k) for k in range(95)], dtype="datetime64[D]")
+REFS = (_GRID[:-1], _GRID[1:], 2)
 
 
 def yf(name, a, b):
-    return float(daycount.get(name).year_fraction(np.datetime64(a), np.datetime64(b)))
+    return float(daycount.get(name).year_fraction(np.datetime64(a), np.datetime64(b), *REFS))
 
 
 @pytest.mark.parametrize(
@@ -38,8 +44,8 @@ def test_vectorised_matches_scalar(name):
     a = np.datetime64("2000-01-01") + rng.integers(0, 10_000, 500).astype("timedelta64[D]")
     b = a + rng.integers(0, 4_000, 500).astype("timedelta64[D]")
     dc = daycount.get(name)
-    vec = dc.year_fraction(a, b)
-    assert np.array_equal(vec, [dc.year_fraction(x, y) for x, y in zip(a, b)])
+    vec = dc.year_fraction(a, b, *REFS)
+    assert np.array_equal(vec, [dc.year_fraction(x, y, *REFS) for x, y in zip(a, b)])
 
 
 def test_unknown_day_count_lists_supported():

@@ -19,7 +19,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from .compile import CompiledBond
-from .conventions import daycount
 
 
 def _day(d) -> np.datetime64:
@@ -54,11 +53,11 @@ def first_period_time(bond: CompiledBond, s: np.datetime64, next_pay: np.datetim
     one day of interest is still to accrue. Using "period - accrued" keeps
     discounting consistent with accrued interest; it is also what QuantLib does.
     Found by the QuantLib differential test (see SUBMISSION.md, AI audit log).
+    Year fractions use the bond's reference periods (needed by ACT/ACT ICMA).
     """
-    dc = daycount.get(bond.day_count)
     k = int(np.searchsorted(bond.accrual_end, s, side="right"))
     start = bond.accrual_start[k]
-    return float(dc.year_fraction(start, next_pay) - dc.year_fraction(start, s))
+    return float(bond.year_fraction(start, next_pay) - bond.year_fraction(start, s))
 
 
 def accrued_amount(bond: CompiledBond, settle) -> float:
@@ -68,8 +67,7 @@ def accrued_amount(bond: CompiledBond, settle) -> float:
     start = bond.accrual_start[k]
     if s <= start:
         return 0.0
-    dc = daycount.get(bond.day_count)
-    return float(bond.face * bond.coupon_rate * dc.year_fraction(start, s))
+    return float(bond.face * bond.coupon_rate * bond.year_fraction(start, s))
 
 
 def _pct(bond: CompiledBond, x: float) -> float:

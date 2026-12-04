@@ -6,14 +6,14 @@ runs the same comparison at 50k bonds and records the max error.
 """
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 
 from bondengine import pricing
 from bondengine.compile import compile_bond
 from conftest import bond_and_settle, yields
 
 ql = pytest.importorskip("QuantLib")
-from parity_ql import ql_prices  # noqa: E402
+from parity_ql import icma_known_difference, ql_prices  # noqa: E402
 
 pytestmark = pytest.mark.parity
 
@@ -22,6 +22,21 @@ pytestmark = pytest.mark.parity
 @given(bond_and_settle(), yields)
 def test_matches_quantlib(bs, y):
     ts, s = bs
+    # Two ACT/ACT ICMA stub cases where QuantLib's convention differs from
+    # ours on purpose; test_icma.py pins our values and QuantLib's for them.
+    assume(icma_known_difference(ts) is None)
+    b = compile_bond(ts)
+    q_dirty, q_acc = ql_prices(ts, s, y)
+    assert pricing.accrued(b, s) == pytest.approx(q_acc, abs=1e-10)
+    assert pricing.dirty_price(b, s, y) == pytest.approx(q_dirty, abs=1e-9)
+
+
+@settings(max_examples=800, deadline=None)
+@given(bond_and_settle(day_counts=["ACT/ACT ICMA"]), yields)
+def test_icma_matches_quantlib(bs, y):
+    """Extra ACT/ACT ICMA cases (the mixed test above draws it 1 time in 5)."""
+    ts, s = bs
+    assume(icma_known_difference(ts) is None)
     b = compile_bond(ts)
     q_dirty, q_acc = ql_prices(ts, s, y)
     assert pricing.accrued(b, s) == pytest.approx(q_acc, abs=1e-10)

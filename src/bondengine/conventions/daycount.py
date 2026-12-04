@@ -56,9 +56,17 @@ def actual_days(start, end) -> np.ndarray:
 
 
 class DayCount:
-    name: ClassVar[str]
+    """Base class. ``year_fraction(start, end, ref_start, ref_end, frequency)``.
 
-    def year_fraction(self, start, end) -> np.ndarray:  # pragma: no cover
+    The last three arguments describe the bond's reference (coupon) periods;
+    only conventions with ``needs_reference_periods = True`` use them, the
+    others ignore them. Callers can therefore always pass them.
+    """
+
+    name: ClassVar[str]
+    needs_reference_periods: ClassVar[bool] = False
+
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None) -> np.ndarray:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -66,7 +74,7 @@ class DayCount:
 class Actual365Fixed(DayCount):
     name = "ACT/365F"
 
-    def year_fraction(self, start, end):
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
         return actual_days(start, end) / 365.0
 
 
@@ -74,7 +82,7 @@ class Actual365Fixed(DayCount):
 class Actual360(DayCount):
     name = "ACT/360"
 
-    def year_fraction(self, start, end):
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
         return actual_days(start, end) / 360.0
 
 
@@ -91,7 +99,7 @@ class Thirty360BondBasis(DayCount):
 
     name = "30/360"
 
-    def year_fraction(self, start, end):
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
         y1, m1, d1 = ymd(start)
         y2, m2, d2 = ymd(end)
         d1 = np.minimum(d1, 30)
@@ -105,13 +113,76 @@ class Thirty360European(DayCount):
 
     name = "30E/360"
 
-    def year_fraction(self, start, end):
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
         y1, m1, d1 = ymd(start)
         y2, m2, d2 = ymd(end)
         return _thirty360(y1, m1, np.minimum(d1, 30), y2, m2, np.minimum(d2, 30))
 
 
-# TODO(harsh): ACT/ACT (ICMA) — needs the reference coupon period, so its
-# signature is year_fraction(start, end, ref_start, ref_end, frequency).
-# This is the convention SEBI uses for corporate bonds: implement it yourself
-# tomorrow morning and add a QuantLib parity test (ql.ActualActual(ql.ActualActual.ISMA)).
+def reference_period_index(d, ref_start) -> np.ndarray:
+    """Index i of the reference period containing d: ref_start[i] <= d < ref_start[i+1].
+
+    Clipped to [0, len-1], so the final date (maturity) maps to the last
+    period, and a date outside the periods maps to the nearest one.
+    """
+    rs = np.atleast_1d(_d(ref_start))
+    return np.clip(np.searchsorted(rs, _d(d), side="right") - 1, 0, len(rs) - 1)
+
+
+@register
+class ActualActualICMA(DayCount):
+    """ACT/ACT (ICMA Rule 251); QuantLib ActualActual(ISMA, schedule).
+
+    Time is counted in coupon periods, not calendar years. For an interval
+    inside one reference period [R_i, R_i+1]:
+
+        yf = days(start, end) / (frequency * days(R_i, R_i+1))
+
+    so a regular coupon period is exactly 1/frequency, whatever its length in
+    days. An interval spanning several reference periods is split at their
+    boundaries and the pieces summed. The reference periods are the bond's
+    regular coupon periods; for a front stub, the notional regular period
+    that contains it (see schedule.regular_dates).
+
+    Arguments: ref_start / ref_end are the bond's reference periods,
+    contiguous and increasing (ref_end[i] == ref_start[i+1]), as 1-D arrays,
+    or scalars for a single period. A date outside them is extrapolated at the
+    rate of the nearest period (only reachable when a business-day roll moves
+    the redemption past maturity).
+
+    Two cases where QuantLib 1.44 gives a different number, on purpose:
+      * Stub notional date. QuantLib steps one tenor back from the first
+        coupon date, so a month-end-clipped first coupon drifts (31-Aug/28-Feb
+        bond: QuantLib uses 28-Aug, we use 31-Aug, the bond's own coupon day),
+        and with end_of_month a coincidental month-end first coupon jumps
+        (30-Mar/30-Sep bond: QuantLib uses 31-Mar). We extend the regular
+        schedule back from maturity, the same rule that generates the coupons.
+      * Bond with a single (short) period: QuantLib's schedule-aware
+        implementation builds the quasi-coupon grid [maturity - tenor,
+        issue + tenor], which is longer than one period. We use
+        [maturity - tenor, maturity], which is what QuantLib itself stores as
+        that coupon's reference period.
+    Both are pinned by tests in tests/test_icma.py.
+    """
+
+    name = "ACT/ACT ICMA"
+    needs_reference_periods = True
+
+    def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
+        if ref_start is None or ref_end is None or frequency is None:
+            raise ValueError("ACT/ACT ICMA needs the bond's reference periods and coupon frequency")
+        rs, re = np.atleast_1d(_d(ref_start)), np.atleast_1d(_d(ref_end))
+        i1, i2 = reference_period_index(start, rs), reference_period_index(end, rs)
+        return self.year_fraction_at(start, i1, end, i2, rs, re, frequency)
+
+    @staticmethod
+    def year_fraction_at(start, i1, end, i2, ref_start, ref_end, frequency):
+        """year_fraction with the reference period index of each date already known.
+
+        The batch engine uses this: it knows the indices from its own lookups,
+        so it never searches per bond.
+        """
+        f1 = actual_days(ref_start[i1], start) / actual_days(ref_start[i1], ref_end[i1])
+        f2 = actual_days(ref_start[i2], end) / actual_days(ref_start[i2], ref_end[i2])
+        # Whole periods are added as integers, so a regular period is exactly 1/f.
+        return ((i2 - i1) + (f2 - f1)) / frequency

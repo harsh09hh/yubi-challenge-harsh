@@ -15,10 +15,12 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 from bondengine.termsheet import TermSheet
 
 SIMPLE_DAY_COUNTS = ["ACT/365F", "ACT/360", "30/360", "30E/360"]
+# ACT/ACT ICMA also depends on the bond's reference (coupon) periods.
+DAY_COUNTS = SIMPLE_DAY_COUNTS + ["ACT/ACT ICMA"]
 
 
 @st.composite
-def term_sheets(draw, day_counts=SIMPLE_DAY_COUNTS):
+def term_sheets(draw, day_counts=DAY_COUNTS):
     issue = draw(st.dates(date(1995, 1, 1), date(2035, 12, 31)))
     days = draw(st.integers(min_value=20, max_value=30 * 366))
     return TermSheet(
@@ -33,7 +35,7 @@ def term_sheets(draw, day_counts=SIMPLE_DAY_COUNTS):
 
 
 @st.composite
-def bond_and_settle(draw, day_counts=SIMPLE_DAY_COUNTS):
+def bond_and_settle(draw, day_counts=DAY_COUNTS):
     ts = draw(term_sheets(day_counts))
     span = (ts.maturity_date - ts.issue_date).days
     settle = ts.issue_date + timedelta(days=draw(st.integers(0, span - 1)))

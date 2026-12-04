@@ -9,7 +9,9 @@ live in [offsets[b], offsets[b+1])). Pricing a market tick is then:
   4. sum flows back per bond                   (np.bincount)
 
 No Python loop runs per bond or per cash flow; the only loop is over day-count
-groups (a handful). Results must match pricing.py (the scalar oracle) to 1e-12;
+groups (a handful). ACT/ACT ICMA also needs each date's reference period:
+settlement's is the current accrual period, the next payment's is
+precomputed at compile time, so even that group needs no per-bond search. Results must match pricing.py (the scalar oracle) to 1e-12;
 tests/test_book.py enforces that.
 
 Bonds that are not tradable at the settlement date (not yet issued, or fully
@@ -45,6 +47,11 @@ class BondBook:
         self.acc_offsets = np.concatenate([[0], np.cumsum(acc_counts)])
         self.acc_start = np.concatenate([b.accrual_start for b in bonds])
         self.acc_end = np.concatenate([b.accrual_end for b in bonds])
+        # Reference periods share the accrual periods' layout; pay_ref is the
+        # global index of the reference period holding each payment date.
+        self.ref_start = np.concatenate([b.ref_start for b in bonds])
+        self.ref_end = np.concatenate([b.ref_end for b in bonds])
+        self.pay_ref = self.acc_offsets[:-1][self.owner] + np.concatenate([b.pay_ref_index for b in bonds])
 
         self.freq = np.array([b.frequency for b in bonds], dtype=float)
         self.face = np.array([b.face for b in bonds])
@@ -57,11 +64,16 @@ class BondBook:
             groups.setdefault(b.day_count, []).append(i)
         self.dc_groups = {k: (daycount.get(k), np.array(v)) for k, v in groups.items()}
 
-    def _current_period_start(self, s: np.datetime64, ok: np.ndarray) -> np.ndarray:
-        """Start of the accrual period containing s, per bond."""
+    def _current_period(self, s: np.datetime64, ok: np.ndarray) -> np.ndarray:
+        """Global index of the accrual period containing s, per bond."""
         done = np.add.reduceat((self.acc_end <= s).astype(np.int64), self.acc_offsets[:-1])
-        k = np.where(ok, self.acc_offsets[:-1] + done, self.acc_offsets[:-1])
-        return self.acc_start[k]
+        return np.where(ok, self.acc_offsets[:-1] + done, self.acc_offsets[:-1])
+
+    def _icma(self, idx, d1, i1, d2, i2) -> np.ndarray:
+        """ACT/ACT ICMA year fraction d1 -> d2 for bonds idx, reference period indices known."""
+        return daycount.ActualActualICMA.year_fraction_at(
+            d1, i1, d2, i2, self.ref_start, self.ref_end, self.freq[idx]
+        )
 
     def tradable(self, settle) -> np.ndarray:
         s = np.datetime64(settle, "D")
@@ -78,11 +90,18 @@ class BondBook:
 
         # time to next payment = (period start -> next pay) - (period start -> settle);
         # see pricing.first_period_time for why this is not simply yf(settle, next pay).
-        start = self._current_period_start(s, ok)
+        k = self._current_period(s, ok)
+        start = self.acc_start[k]
         next_pay = self.pay[first_safe]
         t0 = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
-            t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - dc.year_fraction(start[idx], s)
+            if dc.needs_reference_periods:
+                # s and the period start lie in reference period k; the next
+                # payment's period was located at compile time.
+                ki, ri = k[idx], self.pay_ref[first_safe[idx]]
+                t0[idx] = self._icma(idx, start[idx], ki, next_pay[idx], ri) - self._icma(idx, start[idx], ki, s, ki)
+            else:
+                t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - dc.year_fraction(start[idx], s)
         own = self.owner
         t = t0[own] + (self.cum - self.cum[first_safe][own])
         future = np.arange(len(self.pay)) >= first[own]
@@ -96,11 +115,15 @@ class BondBook:
     def accrued(self, settle) -> np.ndarray:
         s = np.datetime64(settle, "D")
         ok = self.tradable(s)
-        start = self._current_period_start(s, ok)
+        k = self._current_period(s, ok)
+        start = self.acc_start[k]
         # yf(start, s), not -yf(s, start): 30/360 variants are not antisymmetric.
         yf = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
-            yf[idx] = dc.year_fraction(start[idx], s)
+            if dc.needs_reference_periods:
+                yf[idx] = self._icma(idx, start[idx], k[idx], s, k[idx])
+            else:
+                yf[idx] = dc.year_fraction(start[idx], s)
         acc = np.where(s > start, self.rate * yf * 100.0, 0.0)  # % of face
         return np.where(ok, acc, np.nan)
 

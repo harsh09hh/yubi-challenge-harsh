@@ -31,7 +31,9 @@ docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-
  "coupon_roll": "Unadjusted", "redemption_roll": "Unadjusted", "end_of_month": false}
 ```
 Only `id`, `issue_date`, `maturity_date`, `coupon_rate` are required. Day counts: `ACT/365F`,
-`ACT/360`, `30/360` (Bond Basis), `30E/360`. Rolls: `Unadjusted`, `Following`,
+`ACT/360`, `30/360` (Bond Basis), `30E/360`, `ACT/ACT ICMA` (ICMA Rule 251: a regular coupon
+period is exactly 1/frequency; a front stub is measured against its notional regular period,
+dated from maturity like the coupons). Rolls: `Unadjusted`, `Following`,
 `ModifiedFollowing`, `Preceding`. Unknown fields are rejected.
 
 `market.json`: one settlement date and a quote per bond
@@ -52,7 +54,7 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of face).
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
 | Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
-| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds vs QuantLib → `results/parity.json` |
+| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
 | Benchmarks | `make bench` → `results/benchmarks.json` |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 

@@ -1,27 +1,57 @@
 {
   "cases": 50000,
+  "compared": 49779,
   "seed": 7,
   "reference": "QuantLib 1.44 BondFunctions",
-  "max_abs_dirty_price_error": 1.0231815394945443e-11,
+  "max_abs_dirty_price_error": 8.86757334228605e-12,
   "max_abs_accrued_error": 1.4210854715202004e-14,
-  "p99_abs_dirty_price_error": 1.3073986337985843e-12,
+  "p99_abs_dirty_price_error": 1.3358203432289883e-12,
+  "by_day_count": {
+    "ACT/365F": {
+      "cases": 9989,
+      "max_abs_dirty_price_error": 8.640199666842818e-12
+    },
+    "ACT/360": {
+      "cases": 10075,
+      "max_abs_dirty_price_error": 4.774847184307873e-12
+    },
+    "30/360": {
+      "cases": 9780,
+      "max_abs_dirty_price_error": 8.697043085703626e-12
+    },
+    "30E/360": {
+      "cases": 10234,
+      "max_abs_dirty_price_error": 7.844391802791506e-12
+    },
+    "ACT/ACT ICMA": {
+      "cases": 9701,
+      "max_abs_dirty_price_error": 8.86757334228605e-12
+    }
+  },
+  "not_compared_known_convention_differences": {
+    "cases": {
+      "single-period stub: QuantLib's quasi-coupon grid spans more than one period": 140,
+      "stub notional date: QuantLib steps one tenor back from the first coupon date, off the bond's coupon day": 81
+    },
+    "see": "ActualActualICMA docstring (src/bondengine/conventions/daycount.py), tests/test_icma.py"
+  },
   "worst_case": {
-    "error": 1.0231815394945443e-11,
+    "error": 8.86757334228605e-12,
     "term_sheet": {
       "id": "P",
-      "issue_date": "2015-11-09",
-      "maturity_date": "2045-04-24",
-      "coupon_rate": 0.17309755088826267,
+      "issue_date": "2020-07-29",
+      "maturity_date": "2045-04-25",
+      "coupon_rate": 0.08388592496430518,
       "frequency": 12,
       "face_value": 100.0,
-      "day_count": "ACT/365F",
+      "day_count": "ACT/ACT ICMA",
       "calendar": "WEEKENDS_ONLY",
       "coupon_roll": "Unadjusted",
       "redemption_roll": "Unadjusted",
-      "end_of_month": true
+      "end_of_month": false
     },
-    "settle": "2023-05-25",
-    "yield": -0.009475870221105822
+    "settle": "2026-02-04",
+    "yield": -0.014973829492407342
   },
-  "seconds": 20.9
+  "seconds": 85.15
 }
