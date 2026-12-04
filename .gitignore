@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .hypothesis/
 results/junit.xml
+HANDOFF.md
+DEFENSE_NOTES.md
+AI_AUDIT_NOTES.md
