@@ -7,3 +7,5 @@ results/junit.xml
 HANDOFF.md
 DEFENSE_NOTES.md
 AI_AUDIT_NOTES.md
+CLAUDE.md
+.claude/
