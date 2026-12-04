@@ -1,0 +1,29 @@
+[project]
+name = "bondengine"
+version = "0.1.0"
+description = "Deterministic, high-throughput fixed-income bond pricing engine"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "pydantic==2.14.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "hypothesis==6.170.28",
+    "QuantLib==1.44",
+]
+
+[project.scripts]
+bondengine = "bondengine.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --junitxml=results/junit.xml"
+markers = ["parity: differential tests against QuantLib"]

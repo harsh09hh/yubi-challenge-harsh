@@ -1,0 +1,12 @@
+{
+  "settlement_date": "2026-12-07",
+  "quotes": [
+    {"id": "GSEC-718-2033", "type": "yield", "value": 0.0662},
+    {"id": "NCD-AAA-905-2029", "type": "clean_price", "value": 101.25},
+    {"id": "CP-STUB-2027", "type": "yield", "value": 0.0745},
+    {"id": "EOM-30E-2031", "type": "dirty_price", "value": 99.10},
+    {"id": "ZERO-2028", "type": "yield", "value": 0.0700},
+    {"id": "BAD-DATES", "type": "yield", "value": 0.07},
+    {"id": "UNKNOWN-ID", "type": "yield", "value": 0.07}
+  ]
+}

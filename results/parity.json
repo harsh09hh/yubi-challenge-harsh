@@ -1,0 +1,27 @@
+{
+  "cases": 50000,
+  "seed": 7,
+  "reference": "QuantLib 1.44 BondFunctions",
+  "max_abs_dirty_price_error": 1.0231815394945443e-11,
+  "max_abs_accrued_error": 1.4210854715202004e-14,
+  "p99_abs_dirty_price_error": 1.3073986337985843e-12,
+  "worst_case": {
+    "error": 1.0231815394945443e-11,
+    "term_sheet": {
+      "id": "P",
+      "issue_date": "2015-11-09",
+      "maturity_date": "2045-04-24",
+      "coupon_rate": 0.17309755088826267,
+      "frequency": 12,
+      "face_value": 100.0,
+      "day_count": "ACT/365F",
+      "calendar": "WEEKENDS_ONLY",
+      "coupon_roll": "Unadjusted",
+      "redemption_roll": "Unadjusted",
+      "end_of_month": true
+    },
+    "settle": "2023-05-25",
+    "yield": -0.009475870221105822
+  },
+  "seconds": 20.9
+}

@@ -1,0 +1,107 @@
+[
+  {
+    "accrued": 2.6526111111111117,
+    "clean_price": 102.9551988775758,
+    "convexity": 32.755561882898434,
+    "dirty_price": 105.60780998868691,
+    "dv01": 0.05394599654523157,
+    "id": "GSEC-718-2033",
+    "macaulay_duration": 5.277224197419576,
+    "modified_duration": 5.108144610802029,
+    "quote": {
+      "id": "GSEC-718-2033",
+      "type": "yield",
+      "value": 0.0662
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.0662
+  },
+  {
+    "accrued": 6.620136986301369,
+    "clean_price": 101.25000000000001,
+    "convexity": 5.535381074287371,
+    "dirty_price": 107.87013698630139,
+    "dv01": 0.020211909479787456,
+    "id": "NCD-AAA-905-2029",
+    "macaulay_duration": 2.030861915903313,
+    "modified_duration": 1.8737261344494445,
+    "quote": {
+      "id": "NCD-AAA-905-2029",
+      "type": "clean_price",
+      "value": 101.25
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.08386272602214612
+  },
+  {
+    "accrued": 1.511111111111111,
+    "clean_price": 100.2998584008823,
+    "convexity": 0.4358537406523172,
+    "dirty_price": 101.8109695119934,
+    "dv01": 0.005542643295139255,
+    "id": "CP-STUB-2027",
+    "macaulay_duration": 0.554544864229599,
+    "modified_duration": 0.5444053152333774,
+    "quote": {
+      "id": "CP-STUB-2027",
+      "type": "yield",
+      "value": 0.0745
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.0745
+  },
+  {
+    "accrued": 1.7513888888888889,
+    "clean_price": 97.34861111111107,
+    "convexity": 18.915276312205805,
+    "dirty_price": 99.09999999999995,
+    "dv01": 0.03891551269714397,
+    "id": "EOM-30E-2031",
+    "macaulay_duration": 4.067616590869498,
+    "modified_duration": 3.926893309499898,
+    "quote": {
+      "id": "EOM-30E-2031",
+      "type": "dirty_price",
+      "value": 99.1
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.0716715582922327
+  },
+  {
+    "accrued": 0.0,
+    "clean_price": 93.02584739430921,
+    "convexity": 1.9304487411525397,
+    "dirty_price": 93.02584739430921,
+    "dv01": 0.009289484184811314,
+    "id": "ZERO-2028",
+    "macaulay_duration": 1.0684931506849316,
+    "modified_duration": 0.9985917296120856,
+    "quote": {
+      "id": "ZERO-2028",
+      "type": "yield",
+      "value": 0.07
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.07
+  },
+  {
+    "error": "invalid term sheet: term sheet: Value error, maturity_date must be after issue_date",
+    "id": "BAD-DATES",
+    "quote": {
+      "id": "BAD-DATES",
+      "type": "yield",
+      "value": 0.07
+    },
+    "settlement_date": "2026-12-07"
+  },
+  {
+    "error": "no term sheet with this id",
+    "id": "UNKNOWN-ID",
+    "quote": {
+      "id": "UNKNOWN-ID",
+      "type": "yield",
+      "value": 0.07
+    },
+    "settlement_date": "2026-12-07"
+  }
+]

@@ -1,0 +1,84 @@
+"""Compile step: term sheet -> immutable numpy arrays.
+
+The core design choice of the engine. A bond's cash-flow schedule depends only
+on its term sheet, never on market data. So we build it ONCE (dates, amounts,
+and the year fractions between consecutive payments) and cache it. Repricing on
+every market tick is then pure array arithmetic with no date logic left except
+one year fraction per bond (settlement -> next payment).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+
+from .conventions import calendar as cal
+from .conventions import daycount
+from .schedule import unadjusted_schedule
+from .termsheet import TermSheet
+
+
+@dataclass(frozen=True, eq=False)
+class CompiledBond:
+    id: str
+    day_count: str
+    frequency: int
+    face: float
+    coupon_rate: float
+    # accrual periods (unadjusted), one entry per coupon
+    accrual_start: np.ndarray  # datetime64[D]
+    accrual_end: np.ndarray  # datetime64[D]
+    # cash flows, merged by payment date, strictly increasing dates
+    pay_dates: np.ndarray  # datetime64[D]
+    amounts: np.ndarray  # float64
+    # cum_yf[k] = sum of year fractions pay_dates[0]->...->pay_dates[k]; cum_yf[0] = 0
+    cum_yf: np.ndarray  # float64
+
+    @property
+    def maturity(self) -> np.datetime64:
+        return self.pay_dates[-1]
+
+
+def _freeze(a: np.ndarray) -> np.ndarray:
+    a.setflags(write=False)
+    return a
+
+
+@lru_cache(maxsize=100_000)
+def compile_bond(ts: TermSheet) -> CompiledBond:
+    dc = daycount.get(ts.day_count)
+    calendar = cal.load(ts.calendar)
+    sched = unadjusted_schedule(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
+
+    starts = np.array(sched[:-1], dtype="datetime64[D]")
+    ends = np.array(sched[1:], dtype="datetime64[D]")
+    coupons = ts.face_value * ts.coupon_rate * dc.year_fraction(starts, ends)
+
+    pay = [cal.adjust(d, ts.coupon_roll, calendar) for d in sched[1:-1]]
+    pay.append(cal.adjust(sched[-1], ts.redemption_roll, calendar))
+    pay_arr = np.array(pay, dtype="datetime64[D]")
+    amt = coupons.copy()
+    amt[-1] += ts.face_value  # redemption at par
+
+    # Two flows can land on the same date after rolling; merge them.
+    uniq, inv = np.unique(pay_arr, return_inverse=True)
+    merged = np.bincount(inv, weights=amt, minlength=len(uniq))
+
+    steps = np.zeros(len(uniq))
+    if len(uniq) > 1:
+        steps[1:] = dc.year_fraction(uniq[:-1], uniq[1:])
+
+    return CompiledBond(
+        id=ts.id,
+        day_count=ts.day_count,
+        frequency=ts.frequency,
+        face=ts.face_value,
+        coupon_rate=ts.coupon_rate,
+        accrual_start=_freeze(starts),
+        accrual_end=_freeze(ends),
+        pay_dates=_freeze(uniq),
+        amounts=_freeze(merged),
+        cum_yf=_freeze(np.cumsum(steps)),
+    )
