@@ -1,10 +1,10 @@
 {
   "environment": {
-    "python": "3.13.18",
+    "python": "3.12.16",
     "numpy": "2.5.5",
     "machine": "x86_64",
-    "cpus": 2,
-    "platform": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+    "cpus": 8,
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
     "threads": "single process, single thread"
   },
   "workload": {
@@ -15,18 +15,18 @@
     "settlement": "2026-12-07"
   },
   "compile": {
-    "total_s": 3.484,
-    "per_bond_us": 174.2
+    "total_s": 11.488,
+    "per_bond_us": 574.4
   },
   "scalar_reference_per_bond_us": {
-    "p50": 36.16,
-    "p99": 71.52
+    "p50": 88.11,
+    "p99": 301.54
   },
   "batch_per_tick_ms": {
-    "p50": 42.547,
-    "p99": 45.541
+    "p50": 74.55,
+    "p99": 96.413
   },
-  "batch_bonds_per_second": 470070,
-  "speedup_vs_scalar": 14.4,
+  "batch_bonds_per_second": 268277,
+  "speedup_vs_scalar": 26.2,
   "max_abs_diff_batch_vs_scalar": 9.947598300641403e-14
 }
