@@ -1,57 +1,62 @@
 {
   "cases": 50000,
-  "compared": 49779,
+  "compared": 49557,
   "seed": 7,
   "reference": "QuantLib 1.44 BondFunctions",
-  "max_abs_dirty_price_error": 8.86757334228605e-12,
+  "max_abs_dirty_price_error": 8.697043085703626e-12,
   "max_abs_accrued_error": 1.4210854715202004e-14,
-  "p99_abs_dirty_price_error": 1.3358203432289883e-12,
+  "p99_abs_dirty_price_error": 1.3073986337985843e-12,
   "by_day_count": {
     "ACT/365F": {
-      "cases": 9989,
+      "cases": 8332,
       "max_abs_dirty_price_error": 8.640199666842818e-12
     },
     "ACT/360": {
-      "cases": 10075,
+      "cases": 8327,
       "max_abs_dirty_price_error": 4.774847184307873e-12
     },
     "30/360": {
-      "cases": 9780,
+      "cases": 8294,
       "max_abs_dirty_price_error": 8.697043085703626e-12
     },
     "30E/360": {
-      "cases": 10234,
-      "max_abs_dirty_price_error": 7.844391802791506e-12
+      "cases": 8240,
+      "max_abs_dirty_price_error": 6.110667527536862e-12
     },
     "ACT/ACT ICMA": {
-      "cases": 9701,
-      "max_abs_dirty_price_error": 8.86757334228605e-12
+      "cases": 8366,
+      "max_abs_dirty_price_error": 8.185452315956354e-12
+    },
+    "ACT/ACT SEBI": {
+      "cases": 7998,
+      "max_abs_dirty_price_error": 5.4569682106375694e-12
     }
   },
   "not_compared_known_convention_differences": {
     "cases": {
-      "single-period stub: QuantLib's quasi-coupon grid spans more than one period": 140,
-      "stub notional date: QuantLib steps one tenor back from the first coupon date, off the bond's coupon day": 81
+      "single-period stub: QuantLib's quasi-coupon grid spans more than one period": 372,
+      "stub notional date: QuantLib steps one tenor back from the first coupon date, off the bond's coupon day": 71
     },
     "see": "ActualActualICMA docstring (src/bondengine/conventions/daycount.py), tests/test_icma.py"
   },
   "worst_case": {
-    "error": 8.86757334228605e-12,
+    "error": 8.697043085703626e-12,
     "term_sheet": {
       "id": "P",
-      "issue_date": "2020-07-29",
-      "maturity_date": "2045-04-25",
-      "coupon_rate": 0.08388592496430518,
+      "market_convention": null,
+      "issue_date": "2009-02-10",
+      "maturity_date": "2035-12-22",
+      "coupon_rate": 0.17637147875128267,
       "frequency": 12,
       "face_value": 100.0,
-      "day_count": "ACT/ACT ICMA",
+      "day_count": "30/360",
       "calendar": "WEEKENDS_ONLY",
       "coupon_roll": "Unadjusted",
       "redemption_roll": "Unadjusted",
-      "end_of_month": false
+      "end_of_month": true
     },
-    "settle": "2026-02-04",
-    "yield": -0.014973829492407342
+    "settle": "2017-02-18",
+    "yield": -0.012854645918582683
   },
-  "seconds": 85.15
+  "seconds": 53.82
 }

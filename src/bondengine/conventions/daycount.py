@@ -58,13 +58,18 @@ def actual_days(start, end) -> np.ndarray:
 class DayCount:
     """Base class. ``year_fraction(start, end, ref_start, ref_end, frequency)``.
 
-    The last three arguments describe the bond's reference (coupon) periods;
-    only conventions with ``needs_reference_periods = True`` use them, the
-    others ignore them. Callers can therefore always pass them.
+    The last three arguments describe the bond's reference periods and how
+    many of them make a year; only conventions with
+    ``needs_reference_periods = True`` use them, the others ignore them.
+    Callers can therefore always pass them. The reference periods are the
+    bond's regular coupon periods, or its coupon years when
+    ``reference_frequency = 1``.
     """
 
     name: ClassVar[str]
     needs_reference_periods: ClassVar[bool] = False
+    # frequency of the reference periods; None = the bond's coupon frequency
+    reference_frequency: ClassVar[int | None] = None
 
     def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None) -> np.ndarray:  # pragma: no cover
         raise NotImplementedError
@@ -170,7 +175,7 @@ class ActualActualICMA(DayCount):
 
     def year_fraction(self, start, end, ref_start=None, ref_end=None, frequency=None):
         if ref_start is None or ref_end is None or frequency is None:
-            raise ValueError("ACT/ACT ICMA needs the bond's reference periods and coupon frequency")
+            raise ValueError(f"{self.name} needs the bond's reference periods and their frequency")
         rs, re = np.atleast_1d(_d(ref_start)), np.atleast_1d(_d(ref_end))
         i1, i2 = reference_period_index(start, rs), reference_period_index(end, rs)
         return self.year_fraction_at(start, i1, end, i2, rs, re, frequency)
@@ -186,3 +191,41 @@ class ActualActualICMA(DayCount):
         f2 = actual_days(ref_start[i2], end) / actual_days(ref_start[i2], ref_end[i2])
         # Whole periods are added as integers, so a regular period is exactly 1/f.
         return ((i2 - i1) + (f2 - f1)) / frequency
+
+
+@register
+class ActualActualSEBI(ActualActualICMA):
+    """Actual/Actual as SEBI mandates it for listed non-convertible securities.
+
+    Sources (both read in full, not paraphrased from secondary material):
+      * SEBI circular CIR/IMD/DF-1/122/2016, November 11, 2016, para 3(b):
+        https://www.sebi.gov.in/legal/circulars/nov-2016/clarification-on-aspects-related-to-day-count-convention-for-debt-securities-issued-under-the-sebi-issue-and-listing-of-debt-securities-regulations-2008_33659.html
+      * SEBI Master Circular SEBI/HO/DDHS/PoD1/P/CIR/2023/119 (August 10,
+        2021, updated July 07, 2023), Chapter III paras 1-5 and Table 1:
+        https://www.sebi.gov.in/sebi_data/attachdocs/jul-2023/1688812243903.pdf
+
+    The rule: if 29 February falls in a year of the security's life, 366 days
+    is the denominator "for the entire year, irrespective of whether the
+    interest is payable annually, half yearly, quarterly or monthly". The 2016
+    circular's example (semi-annual, issued 1-Jan-2016) uses 366 for both
+    half-years of 2016, including 1-Jul-2016 -> 1-Jan-2017, which contains no
+    29 February itself. So the denominator belongs to the coupon year, not to
+    the coupon period:
+
+        yf = days(start, end) / days(coupon year containing them)
+
+    i.e. ACT/ACT with the coupon years as reference periods (dated back from
+    maturity like the coupons; reference_frequency = 1). A full coupon year
+    is exactly 1, whatever its frequency: Table 1's annual 8.95% bond pays
+    89,500 per 10,00,000 every year, with 366 as the 2024 denominator.
+
+    Design choice, documented: the denominator is the actual length of the
+    coupon year. That is 366 exactly when the year contains 29 February,
+    except for a year starting or ending on 29 February (bonds whose
+    anniversary is end-February), where a literal "contains 29 Feb" test
+    would make a full year pay 366/365 or 365/366 of the annual coupon.
+    Checked against QuantLib ActualActual(ISMA, annual schedule).
+    """
+
+    name = "ACT/ACT SEBI"
+    reference_frequency = 1

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from bondengine import pricing  # noqa: E402
 from bondengine.compile import compile_bond  # noqa: E402
 from bondengine.termsheet import TermSheet  # noqa: E402
-from parity_ql import DAY_COUNTS, icma_known_difference, ql_prices  # noqa: E402
+from parity_ql import DAY_COUNTS, known_difference, ql_prices  # noqa: E402
 
 
 def random_case(rng: np.random.Generator):
@@ -45,7 +45,7 @@ def main() -> int:
     known: dict[str, int] = {}
     for _ in range(args.n):
         ts, s, y = random_case(rng)
-        reason = icma_known_difference(ts)
+        reason = known_difference(ts)
         if reason:  # documented convention difference, pinned in tests/test_icma.py
             known[reason] = known.get(reason, 0) + 1
             continue

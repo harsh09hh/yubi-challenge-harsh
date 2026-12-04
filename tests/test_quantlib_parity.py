@@ -13,7 +13,7 @@ from bondengine.compile import compile_bond
 from conftest import bond_and_settle, yields
 
 ql = pytest.importorskip("QuantLib")
-from parity_ql import icma_known_difference, ql_prices  # noqa: E402
+from parity_ql import known_difference, ql_prices  # noqa: E402
 
 pytestmark = pytest.mark.parity
 
@@ -22,9 +22,9 @@ pytestmark = pytest.mark.parity
 @given(bond_and_settle(), yields)
 def test_matches_quantlib(bs, y):
     ts, s = bs
-    # Two ACT/ACT ICMA stub cases where QuantLib's convention differs from
-    # ours on purpose; test_icma.py pins our values and QuantLib's for them.
-    assume(icma_known_difference(ts) is None)
+    # Two ACT/ACT ICMA/SEBI stub cases where QuantLib's convention differs
+    # from ours on purpose; test_icma.py pins our values and QuantLib's for them.
+    assume(known_difference(ts) is None)
     b = compile_bond(ts)
     q_dirty, q_acc = ql_prices(ts, s, y)
     assert pricing.accrued(b, s) == pytest.approx(q_acc, abs=1e-10)
@@ -32,11 +32,11 @@ def test_matches_quantlib(bs, y):
 
 
 @settings(max_examples=800, deadline=None)
-@given(bond_and_settle(day_counts=["ACT/ACT ICMA"]), yields)
-def test_icma_matches_quantlib(bs, y):
-    """Extra ACT/ACT ICMA cases (the mixed test above draws it 1 time in 5)."""
+@given(bond_and_settle(day_counts=["ACT/ACT ICMA", "ACT/ACT SEBI"]), yields)
+def test_reference_period_day_counts_match_quantlib(bs, y):
+    """Extra ACT/ACT ICMA and SEBI cases (the mixed test above draws each 1 time in 6)."""
     ts, s = bs
-    assume(icma_known_difference(ts) is None)
+    assume(known_difference(ts) is None)
     b = compile_bond(ts)
     q_dirty, q_acc = ql_prices(ts, s, y)
     assert pricing.accrued(b, s) == pytest.approx(q_acc, abs=1e-10)

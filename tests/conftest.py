@@ -15,8 +15,8 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 from bondengine.termsheet import TermSheet
 
 SIMPLE_DAY_COUNTS = ["ACT/365F", "ACT/360", "30/360", "30E/360"]
-# ACT/ACT ICMA also depends on the bond's reference (coupon) periods.
-DAY_COUNTS = SIMPLE_DAY_COUNTS + ["ACT/ACT ICMA"]
+# These also depend on the bond's reference periods (coupon periods / coupon years).
+DAY_COUNTS = SIMPLE_DAY_COUNTS + ["ACT/ACT ICMA", "ACT/ACT SEBI"]
 
 
 @st.composite

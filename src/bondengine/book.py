@@ -9,9 +9,10 @@ live in [offsets[b], offsets[b+1])). Pricing a market tick is then:
   4. sum flows back per bond                   (np.bincount)
 
 No Python loop runs per bond or per cash flow; the only loop is over day-count
-groups (a handful). ACT/ACT ICMA also needs each date's reference period:
-settlement's is the current accrual period, the next payment's is
-precomputed at compile time, so even that group needs no per-bond search. Results must match pricing.py (the scalar oracle) to 1e-12;
+groups (a handful). ACT/ACT ICMA and ACT/ACT SEBI also need each date's
+reference period: settlement's is the one holding the current accrual
+period, the next payment's is precomputed at compile time, so even those
+groups need no per-bond search. Results must match pricing.py (the scalar oracle) to 1e-12;
 tests/test_book.py enforces that.
 
 Bonds that are not tradable at the settlement date (not yet issued, or fully
@@ -47,11 +48,17 @@ class BondBook:
         self.acc_offsets = np.concatenate([[0], np.cumsum(acc_counts)])
         self.acc_start = np.concatenate([b.accrual_start for b in bonds])
         self.acc_end = np.concatenate([b.accrual_end for b in bonds])
-        # Reference periods share the accrual periods' layout; pay_ref is the
-        # global index of the reference period holding each payment date.
+        # Reference periods (coupon periods or coupon years) have their own
+        # layout; acc_ref / pay_ref are the global index of the reference
+        # period holding each accrual period / payment date.
+        ref_counts = np.array([len(b.ref_start) for b in bonds])
+        ref_offsets = np.concatenate([[0], np.cumsum(ref_counts)])
         self.ref_start = np.concatenate([b.ref_start for b in bonds])
         self.ref_end = np.concatenate([b.ref_end for b in bonds])
-        self.pay_ref = self.acc_offsets[:-1][self.owner] + np.concatenate([b.pay_ref_index for b in bonds])
+        acc_owner = np.repeat(np.arange(n), acc_counts)
+        self.acc_ref = ref_offsets[acc_owner] + np.concatenate([b.acc_ref_index for b in bonds])
+        self.pay_ref = ref_offsets[self.owner] + np.concatenate([b.pay_ref_index for b in bonds])
+        self.ref_freq = np.array([b.ref_frequency for b in bonds], dtype=float)
 
         self.freq = np.array([b.frequency for b in bonds], dtype=float)
         self.face = np.array([b.face for b in bonds])
@@ -69,10 +76,11 @@ class BondBook:
         done = np.add.reduceat((self.acc_end <= s).astype(np.int64), self.acc_offsets[:-1])
         return np.where(ok, self.acc_offsets[:-1] + done, self.acc_offsets[:-1])
 
-    def _icma(self, idx, d1, i1, d2, i2) -> np.ndarray:
-        """ACT/ACT ICMA year fraction d1 -> d2 for bonds idx, reference period indices known."""
+    def _by_reference(self, idx, d1, i1, d2, i2) -> np.ndarray:
+        """Reference-period year fraction d1 -> d2 for bonds idx (ACT/ACT ICMA / SEBI),
+        with the global reference period index of each date already known."""
         return daycount.ActualActualICMA.year_fraction_at(
-            d1, i1, d2, i2, self.ref_start, self.ref_end, self.freq[idx]
+            d1, i1, d2, i2, self.ref_start, self.ref_end, self.ref_freq[idx]
         )
 
     def tradable(self, settle) -> np.ndarray:
@@ -96,10 +104,11 @@ class BondBook:
         t0 = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
             if dc.needs_reference_periods:
-                # s and the period start lie in reference period k; the next
-                # payment's period was located at compile time.
-                ki, ri = k[idx], self.pay_ref[first_safe[idx]]
-                t0[idx] = self._icma(idx, start[idx], ki, next_pay[idx], ri) - self._icma(idx, start[idx], ki, s, ki)
+                # s and the period start lie in the reference period holding
+                # accrual period k; the next payment's was located at compile time.
+                ki, ri = self.acc_ref[k[idx]], self.pay_ref[first_safe[idx]]
+                t0[idx] = (self._by_reference(idx, start[idx], ki, next_pay[idx], ri)
+                           - self._by_reference(idx, start[idx], ki, s, ki))
             else:
                 t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - dc.year_fraction(start[idx], s)
         own = self.owner
@@ -121,7 +130,8 @@ class BondBook:
         yf = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
             if dc.needs_reference_periods:
-                yf[idx] = self._icma(idx, start[idx], k[idx], s, k[idx])
+                ki = self.acc_ref[k[idx]]
+                yf[idx] = self._by_reference(idx, start[idx], ki, s, ki)
             else:
                 yf[idx] = dc.year_fraction(start[idx], s)
         acc = np.where(s > start, self.rate * yf * 100.0, 0.0)  # % of face

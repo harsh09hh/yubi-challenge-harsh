@@ -113,13 +113,13 @@ def test_notional_date_follows_the_bonds_own_coupon_day():
     assert stub_yf(b) == pytest.approx(180 / (2 * 181), abs=1e-15)
 
     ql = pytest.importorskip("QuantLib")
-    from parity_ql import icma_known_difference, ql_bond
+    from parity_ql import known_difference, ql_bond
 
     ts = TermSheet(id="I", issue_date=date(2024, 9, 1), maturity_date=date(2027, 8, 31),
                    coupon_rate=0.07, day_count=ICMA)
     _, dc = ql_bond(ts)
     assert dc.yearFraction(ql.Date(1, 9, 2024), ql.Date(28, 2, 2025)) == pytest.approx(180 / (2 * 184), abs=1e-15)
-    assert icma_known_difference(ts) is not None
+    assert known_difference(ts) is not None
 
 
 def test_notional_date_ignores_coincidental_month_end():
@@ -132,13 +132,13 @@ def test_notional_date_ignores_coincidental_month_end():
     assert stub_yf(b) == pytest.approx(46 / (2 * 184), abs=1e-15)
 
     ql = pytest.importorskip("QuantLib")
-    from parity_ql import icma_known_difference, ql_bond
+    from parity_ql import known_difference, ql_bond
 
     ts = TermSheet(id="I", issue_date=date(2024, 8, 15), maturity_date=date(2027, 3, 30),
                    coupon_rate=0.07, day_count=ICMA, end_of_month=True)
     _, dc = ql_bond(ts)
     assert dc.yearFraction(ql.Date(15, 8, 2024), ql.Date(30, 9, 2024)) == pytest.approx(46 / (2 * 183), abs=1e-15)
-    assert icma_known_difference(ts) is not None
+    assert known_difference(ts) is not None
 
 
 def test_single_short_period_uses_one_notional_period():
@@ -151,7 +151,7 @@ def test_single_short_period_uses_one_notional_period():
     assert stub_yf(b) == pytest.approx(152 / 366, abs=1e-15)
 
     ql = pytest.importorskip("QuantLib")
-    from parity_ql import icma_known_difference, ql_bond
+    from parity_ql import known_difference, ql_bond
 
     ts = TermSheet(id="I", issue_date=date(2024, 1, 1), maturity_date=date(2024, 6, 1),
                    coupon_rate=0.07, frequency=1, day_count=ICMA)
@@ -159,7 +159,7 @@ def test_single_short_period_uses_one_notional_period():
     assert dc.yearFraction(ql.Date(1, 1, 2024), ql.Date(1, 6, 2024)) == pytest.approx(152 / 580, abs=1e-15)
     cpn = ql.as_coupon(qb.cashflows()[0])
     assert (cpn.referencePeriodStart(), cpn.referencePeriodEnd()) == (ql.Date(1, 6, 2023), ql.Date(1, 6, 2024))
-    assert icma_known_difference(ts) is not None
+    assert known_difference(ts) is not None
 
 
 # --- pricing properties ----------------------------------------------------------------

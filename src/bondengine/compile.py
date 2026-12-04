@@ -30,11 +30,15 @@ class CompiledBond:
     # accrual periods (unadjusted), one entry per coupon
     accrual_start: np.ndarray  # datetime64[D]
     accrual_end: np.ndarray  # datetime64[D]
-    # reference (regular coupon) period of each accrual period: equal to it,
-    # except a front stub, whose reference is the notional regular period
-    # containing it. Contiguous. Only ACT/ACT ICMA uses them.
+    # Reference periods, contiguous, dated back from maturity: the regular
+    # coupon periods (ACT/ACT ICMA), or the coupon years (ACT/ACT SEBI,
+    # ref_frequency = 1). The first one may start before issue (notional
+    # period of a front stub). Other day counts ignore them.
+    ref_frequency: int
     ref_start: np.ndarray  # datetime64[D]
     ref_end: np.ndarray  # datetime64[D]
+    # index of the reference period containing each accrual period
+    acc_ref_index: np.ndarray  # int64
     # cash flows, merged by payment date, strictly increasing dates
     pay_dates: np.ndarray  # datetime64[D]
     amounts: np.ndarray  # float64
@@ -52,7 +56,7 @@ class CompiledBond:
     def year_fraction(self, start, end) -> np.ndarray:
         """Year fraction in this bond's day count, with its reference periods."""
         dc = daycount.get(self.day_count)
-        return dc.year_fraction(start, end, self.ref_start, self.ref_end, self.frequency)
+        return dc.year_fraction(start, end, self.ref_start, self.ref_end, self.ref_frequency)
 
 
 def _freeze(a: np.ndarray) -> np.ndarray:
@@ -69,9 +73,14 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
 
     starts = np.array(sched[:-1], dtype="datetime64[D]")
     ends = np.array(sched[1:], dtype="datetime64[D]")
-    ref_start = np.array(regular[:-1], dtype="datetime64[D]")
-    ref_end = np.array(regular[1:], dtype="datetime64[D]")
-    refs = (ref_start, ref_end, ts.frequency)
+    # Coupon years are every f-th regular date back from maturity, so each
+    # accrual period lies inside one reference period either way.
+    ref_f = dc.reference_frequency or ts.frequency
+    ref = regular if ref_f == ts.frequency else regular_dates(
+        ts.issue_date, ts.maturity_date, ref_f, ts.end_of_month)
+    ref_start = np.array(ref[:-1], dtype="datetime64[D]")
+    ref_end = np.array(ref[1:], dtype="datetime64[D]")
+    refs = (ref_start, ref_end, ref_f)
     coupons = ts.face_value * ts.coupon_rate * dc.year_fraction(starts, ends, *refs)
 
     pay = [cal.adjust(d, ts.coupon_roll, calendar) for d in sched[1:-1]]
@@ -96,8 +105,10 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
         coupon_rate=ts.coupon_rate,
         accrual_start=_freeze(starts),
         accrual_end=_freeze(ends),
+        ref_frequency=ref_f,
         ref_start=_freeze(ref_start),
         ref_end=_freeze(ref_end),
+        acc_ref_index=_freeze(daycount.reference_period_index(starts, ref_start).astype(np.int64)),
         pay_dates=_freeze(uniq),
         amounts=_freeze(merged),
         pay_ref_index=_freeze(daycount.reference_period_index(uniq, ref_start).astype(np.int64)),

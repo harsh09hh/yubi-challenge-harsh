@@ -33,8 +33,39 @@ docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-
 Only `id`, `issue_date`, `maturity_date`, `coupon_rate` are required. Day counts: `ACT/365F`,
 `ACT/360`, `30/360` (Bond Basis), `30E/360`, `ACT/ACT ICMA` (ICMA Rule 251: a regular coupon
 period is exactly 1/frequency; a front stub is measured against its notional regular period,
-dated from maturity like the coupons). Rolls: `Unadjusted`, `Following`,
-`ModifiedFollowing`, `Preceding`. Unknown fields are rejected.
+dated from maturity like the coupons), `ACT/ACT SEBI` (see below). Rolls: `Unadjusted`,
+`Following`, `ModifiedFollowing`, `Preceding`; they move the payment date only, never the
+coupon amount. Calendars: `WEEKENDS_ONLY`, `IN_NSE`. Unknown fields are rejected.
+
+Optional `market_convention` fills defaults for the fields a term sheet leaves out (fields
+given explicitly always win):
+
+| Preset | Fills |
+|---|---|
+| `SEBI_CORPORATE` | `day_count: ACT/ACT SEBI`, `calendar: IN_NSE`, `coupon_roll: Following`, `redemption_roll: Preceding` |
+| `RBI_GSEC` | `day_count: 30/360`, `frequency: 2` |
+
+**Indian market conventions and their sources**
+
+* SEBI circular [CIR/IMD/DF-1/122/2016](https://www.sebi.gov.in/legal/circulars/nov-2016/clarification-on-aspects-related-to-day-count-convention-for-debt-securities-issued-under-the-sebi-issue-and-listing-of-debt-securities-regulations-2008_33659.html)
+  (Nov 11, 2016) and SEBI Master Circular [SEBI/HO/DDHS/PoD1/P/CIR/2023/119](https://www.sebi.gov.in/sebi_data/attachdocs/jul-2023/1688812243903.pdf),
+  Chapter III:
+  * Coupon due on a Sunday/holiday → paid the next working day; interest still runs only to
+    the scheduled date, and later coupon dates keep the original schedule.
+  * Redemption due on a Sunday/holiday → paid the previous working day. The circular's worked
+    example (Table 1) still pays the full last coupon, so the amount is not cut.
+  * Leap years: 366 days is the denominator "for the entire year" in which 29 February falls,
+    whatever the coupon frequency. Implemented as `ACT/ACT SEBI`: days ÷ days in the coupon year
+    (coupon years dated back from maturity). `tests/test_indian_conventions.py` reproduces both
+    worked examples exactly, and QuantLib `ActualActual(ISMA, annual schedule)` checks it.
+  * Payments only on days the Mumbai money market works.
+* `IN_NSE` = NSE Debt Segment trading holidays: 2025 from [NSE/DS/65902](https://nsearchives.nseindia.com/content/circulars/DS65902.pdf),
+  2026 from [NSE/DS/71968](https://nsearchives.nseindia.com/content/circulars/DS71968.pdf) plus
+  15-Jan-2026 from [NSE/DS/72239](https://nsearchives.nseindia.com/content/circulars/DS72239.pdf).
+  The 2026 list is identical to CCIL's [money-market holiday list](https://www.ccilindia.com/documents/d/ccil/holiday-list-2026).
+  NSE had not published 2027 holidays when this was built, so 2027 has weekends only.
+* RBI G-secs: "In India day count convention for G-Secs is 30/360", coupons half-yearly
+  ([RBI, Government Securities Market in India – A Primer](https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=711)).
 
 `market.json`: one settlement date and a quote per bond
 ```json
@@ -54,7 +85,7 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of face).
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
 | Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
-| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
+| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
 | Benchmarks | `make bench` → `results/benchmarks.json` |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 

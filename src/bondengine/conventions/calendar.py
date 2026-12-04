@@ -47,12 +47,17 @@ def adjust(d: date, convention: str, cal: Calendar) -> date:
 
 @lru_cache(maxsize=None)
 def load(name: str) -> Calendar:
-    """WEEKENDS_ONLY is built in; anything else is data/calendars/<name>.json,
-    a JSON list of ISO dates (e.g. IN_NSE.json for Indian market holidays)."""
+    """WEEKENDS_ONLY is built in; anything else is data/calendars/<name>.json:
+    either a JSON list of ISO dates, or an object whose "holidays" key holds
+    that list (other keys record the source; see IN_NSE.json). Saturdays and
+    Sundays are always non-business days. Years the file does not cover fall
+    back to weekends only."""
     if name == "WEEKENDS_ONLY":
         return Calendar(name)
     path = CALENDAR_DIR / f"{name}.json"
     if not path.exists():
         raise ValueError(f"unknown calendar {name!r} (looked for {path})")
-    days = frozenset(date.fromisoformat(s) for s in json.loads(path.read_text()))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    dates = raw["holidays"] if isinstance(raw, dict) else raw
+    days = frozenset(date.fromisoformat(s) for s in dates)
     return Calendar(name, days)
