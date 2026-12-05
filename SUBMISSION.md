@@ -1,102 +1,86 @@
 # Submission Header: Problem 1 – High-Precision Bond Pricing Engine
 
-**Candidate Name:** [Full Name]
-**Institution & Roll Identifier:** [College Name | Roll Number]
-**GitHub Repository Link:** [URL]
-**Target Commit Hash:** TODO
-
-<!--
-DRAFT by Claude (5-Dec-2026), assembled from results/*.json, README.md and AI_AUDIT_NOTES.md.
-Harsh: rewrite every section in your own words; reviewers read this right before your
-defense. Delete this comment and the DRAFT line below when done. Hard limit 800 words
-(make verify counts them; HTML comments are not counted). Every number below is from
-results/benchmarks.json, results/parity.json or the 5-Dec Docker run on the VPS.
--->
-
-**DRAFT: Harsh to rewrite in his own words.**
+**Candidate Name:** Harsh Vardhan Singh
+**Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE8155
+**GitHub Repository Link:** https://github.com/harsh09hh/yubi-challenge-harsh
+**Target Commit Hash:** b39e68265d669b922f6101cc34113f6f77a602d0
 
 ## 1. Problem Definition
 
-Price fixed-rate bonds from term sheets and market quotes (yield or price): clean and dirty
-price, accrued interest, yield, duration, convexity, DV01. Deterministic means the same input
-gives the same bytes on a machine (across CPUs, equal to a few ulps). High-throughput means
-repricing a whole book per market tick. I read "price elasticity of demand" as the price's
-sensitivity to yield: modified duration, convexity and DV01, plus key-rate durations and a
-z-spread when a zero curve is given.
+Given fixed-rate bonds and a quote for each (yield or price), return clean and dirty price,
+accrued interest, yield, duration, convexity and DV01, plus z-spreads off a zero curve. I read
+"deterministic" as same input, same bytes out on one machine (across CPUs, within a few ulps),
+and "high-throughput" as repricing the whole book every tick. "Price elasticity of demand" I took as price sensitivity to yield: duration,
+convexity and DV01.
 
 ## 2. Solution Approach with Use Case
 
-A desk loads its book once (`bonds.json`: dates, coupon, frequency, day count, calendar, or a
-`SEBI_CORPORATE` / `RBI_GSEC` preset), then sends `market.json` per tick: settlement date,
-quotes and optionally a curve. `make run` writes `results/prices.json`: one record per quote,
-or an error record that never stops the batch. Trade-offs: cash flows depend only on the term
-sheet, so they are compiled once and a tick is pure array arithmetic; float64 instead of
-Decimal, since errors stay near 1e-11 per 100 face and numpy vectorises `exp`/`log`; Newton
-for speed, Brent as a guaranteed fallback.
+For a desk holding Indian corporate bonds and G-secs:
+
+1. Describe the bonds once in `bonds.json`, or lean on a `SEBI_CORPORATE` / `RBI_GSEC` preset.
+2. Each tick, send `market.json`: settlement date, a yield or price per bond, optional curve.
+3. `make run` compiles the term sheets once and prices every quote.
+4. `results/prices.json` gets one record per quote, or an error record for a bad one.
+
+Trade-offs: compile once, since cash flows depend only on the term sheet. float64 over Decimal: about 1e-11 per 100 face against QuantLib, and numpy
+vectorises `exp` and `log`. Newton for speed, Brent as a guaranteed fallback.
 
 ## 3. User Interface Design
 
-A CLI over a documented JSON contract (README); amortisation schedules and record dates are
-optional fields. The console prints a table and the output's SHA-256.
+A command-line tool with a JSON contract documented in the README. It prints a table and the
+output's SHA-256.
 
 ## 4. System Architecture & Technical Approach
 
-Dirty = Σ CF_k · (1 + y/f)^(−f·t_k), where t_1 is the coupon period less the accrued fraction
-(consistent with accrued interest, also under 30/360) and later t_k add whole periods.
-`compile.py` builds read-only arrays per bond; `book.py` flattens the book and caches
-everything that depends only on the settlement date, so a tick is one `log` per bond, one
-`exp` per future flow and a `reduceat` sum. `pricing.py` is the scalar oracle the batch is
-tested against. Day counts (six, including SEBI's Actual/Actual) and calendars are a registry.
+Dirty price = Σ CF_k (1 + y/f)^(−f t_k), where t_1 is the coupon period minus the accrued
+fraction (consistent with accrued interest under 30/360) and each later t_k adds a period.
+`compile.py` turns a term sheet into read-only arrays. `book.py` concatenates the book and
+caches what depends only on the settlement date, so a tick is one `log` per bond, one `exp`
+per future flow and a `reduceat` sum: a fixed number of vector operations, no Python loop per
+bond. `pricing.py` is the scalar pricer the batch is tested against. Six day counts and the
+NSE calendar sit in a registry.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
-Property tests (Hypothesis, derandomised in CI) on random bonds: clean + accrued = dirty;
-accrued 0 on coupon dates; price strictly decreasing in yield; convexity > 0; price→yield→price
-round trip; par at y = coupon; batch = scalar to 1e-12. 522 tests in all. Concurrency:
-single-threaded by design; compiled bonds are read-only, so a book can be shared across
-processes without locks.
+Hypothesis property tests on random bonds: clean + accrued = dirty, zero accrued on coupon
+dates, price strictly falling in yield, positive convexity, price→yield→price round trip, par
+when yield equals coupon, batch equal to scalar within 1e-12. 522 tests in all. Single-threaded
+on purpose; compiled bonds are read-only, so a book splits across processes without locks.
 
-Edge cases, by name in `tests/test_edge_cases.py`, under all six day counts and through every
-pricing path: settlement on issue, on a coupon date and the day before maturity; Feb-29
-dates; a one-day stub; a 50-year monthly bond; zero coupon; clean prices of 40 and 150;
-yields of −1% and 25%. Malformed or NaN JSON stops the run (exit 2, nothing written); unknown
-or duplicate ids, invalid term sheets and impossible yields become error records while the
-batch continues.
+`tests/test_edge_cases.py` runs each edge case under all six day counts: settling on issue, on
+a coupon date and the day before maturity; Feb-29 dates; a one-day stub; zero coupon; clean
+prices of 40 and 150; yields of −1% and 25%. Malformed JSON stops the run; unknown ids and
+invalid term sheets become error records.
 
 ## 6. Empirical Benchmarks & Performance Metrics
 
-Docker image on a 2-vCPU x86-64 Linux VPS, Python 3.12.16, numpy 2.5.5, one thread, seed 42.
+Docker on a 2-vCPU x86-64 Linux VPS, Python 3.12.16, numpy 2.5.5, one thread, seed 42. Book:
+random bullet bonds maturing 30 days to 30 years after settlement (7-Dec-2026), coupons 4–12%,
+annual to quarterly, four day counts; yields 5–10%, moved about 5bp per tick.
 
-| Bonds | Compile | Cold tick | Warm tick p50 / p99 |
-|---|---|---|---|
-| 1,000 | 0.10 s | 1.3 ms | 0.15 / 0.19 ms |
-| 20,000 | 2.05 s | 26 ms | 2.67 / 3.03 ms |
-| 100,000 | 12.1 s | 125 ms | 13.7 / 14.5 ms |
-
-At 20,000 bonds: 7.5 million bonds per second, 422× the scalar pricer, max |batch − scalar|
-5.7e-14. Against QuantLib 1.44 on 50,000 random bonds: max dirty-price error 8.7e-12
-(p99 1.3e-12), accrued 1.4e-14. Amortising, zero-curve (z-spread 4.9e-13) and record-date
-sets: all below 1e-11. Cold `make run`: 83 s.
+A warm tick takes 2.67 ms p50 (3.03 ms p99) at 20,000 bonds and 13.7 ms (14.5 ms) at
+100,000; the first tick on a new date takes 26 and 125 ms, compiling 2.05 and 12.1 s.
+At 20,000 bonds that is 7.5 million bonds a second, 422 times the scalar pricer, at most 5.7e-14
+apart. Against QuantLib 1.44 on 50,000 random bonds the worst dirty-price error was 8.7e-12;
+amortising, zero-curve and record-date sets stay under 1e-11. A cold `make run` took 85 s.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
-The warm tick is linear (about 3.8 ns per future cash flow), so 1M bonds would take about
-140 ms. The limits are elsewhere: compiling is per-bond Python (~110 µs, about 2 minutes for
-1M), the flattened flows need about 16 GB at 1M, and z-spreads and key-rate durations are
-solved bond by bond. Remedies: shard the book across processes, cache compiled books, solve
-z-spreads in a vectorised Newton. Not modelled: record dates moved by holidays and 2027 NSE
-holidays (unpublished).
+The main trade is memory for speed: flat flows and a cached state per settlement date keep
+Python out of the tick, but 100,000 bonds need about 1.6 GB. The
+tick scales linearly (3.8 ns per future flow, roughly 140 ms for a million bonds). At 10x the
+limits are compiling (per-bond Python, two minutes for a million), memory (about 16 GB) and
+z-spreads solved bond by bond. Remedies: shard the book across processes, cache compiled
+books, vectorise the z-spread solve.
 
 ## 8. AI Assistance Audit Log
 
-Tools: Claude Code. Every AI change was checked against QuantLib, property tests or a
-primary source. Real incidents:
+I used Claude Code (Anthropic's Claude models). It drafted most of the code, tests and this
+write-up; everything was checked against QuantLib, property tests or the regulator's text.
+It got these wrong:
 
-- The first version timed discounting as yf(settle, next coupon). The parity test failed: a
-  zero-coupon 30/360 bond settling 30-Jul priced 40.9600 vs QuantLib 40.9346, because
-  yf(30-Jul, 31-Jul) = 0 under 30/360. Fix: period minus accrued fraction.
-- AI assumed batch and scalar agree to 1e-12 in every field. Hypothesis found key-rate
-  durations 1.3e-12 apart: a 1bp finite difference amplifies rounding. Tolerances are now
-  derived per field.
-- An AI claim of bit-reproducible output held on one laptop only; the VPS printed another
-  hash, since numpy picks SIMD kernels per CPU.
+- It timed discounting as yf(settle, next coupon). Parity failed on a zero-coupon 30/360 bond
+  settling 30 July: 40.9600 against QuantLib's 40.9346, since yf(30-Jul, 31-Jul) is zero under
+  30/360. Fix: period minus accrued fraction.
+- It called the output bit-for-bit reproducible. My VPS printed a different hash from my
+  laptop: numpy picks SIMD kernels per CPU.
