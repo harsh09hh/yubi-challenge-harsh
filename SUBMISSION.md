@@ -3,7 +3,7 @@
 **Candidate Name:** Harsh Vardhan Singh
 **Institution & Roll Identifier:** Vellore Institute of Technology | 23BCE8155
 **GitHub Repository Link:** https://github.com/harsh09hh/yubi-challenge-harsh
-**Target Commit Hash:** b39e68265d669b922f6101cc34113f6f77a602d0
+**Target Commit Hash:** 1e0642a36d9b1c8e93029304a369745caef0f354
 
 ## 1. Problem Definition
 
@@ -20,15 +20,16 @@ For a desk holding Indian corporate bonds and G-secs:
 1. Describe the bonds once in `bonds.json`, or lean on a `SEBI_CORPORATE` / `RBI_GSEC` preset.
 2. Each tick, send `market.json`: settlement date, a yield or price per bond, optional curve.
 3. `make run` compiles the term sheets once and prices every quote.
-4. `results/prices.json` gets one record per quote, or an error record for a bad one.
+4. `results/prices.json` gets one record per quote, or an error record.
 
 Trade-offs: compile once, since cash flows depend only on the term sheet. float64 over Decimal: about 1e-11 per 100 face against QuantLib, and numpy
 vectorises `exp` and `log`. Newton for speed, Brent as a guaranteed fallback.
 
 ## 3. User Interface Design
 
-A command-line tool with a JSON contract documented in the README. It prints a table and the
-output's SHA-256.
+A command-line tool; the JSON contract is in the README. It prints a table and the output's
+SHA-256. `make run` also writes `results/report.html`, a static page (no server) of every
+price, error, QuantLib comparison and benchmark, in sortable tables.
 
 ## 4. System Architecture & Technical Approach
 
@@ -37,14 +38,14 @@ fraction (consistent with accrued interest under 30/360) and each later t_k adds
 `compile.py` turns a term sheet into read-only arrays. `book.py` concatenates the book and
 caches what depends only on the settlement date, so a tick is one `log` per bond, one `exp`
 per future flow and a `reduceat` sum: a fixed number of vector operations, no Python loop per
-bond. `pricing.py` is the scalar pricer the batch is tested against. Six day counts and the
-NSE calendar sit in a registry.
+bond. `pricing.py` is the scalar pricer the batch is tested against; day counts and calendars
+sit in a registry.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
 Hypothesis property tests on random bonds: clean + accrued = dirty, zero accrued on coupon
 dates, price strictly falling in yield, positive convexity, price→yield→price round trip, par
-when yield equals coupon, batch equal to scalar within 1e-12. 522 tests in all. Single-threaded
+when yield equals coupon, batch equal to scalar within 1e-12. 534 tests in all. Single-threaded
 on purpose; compiled bonds are read-only, so a book splits across processes without locks.
 
 `tests/test_edge_cases.py` runs each edge case under all six day counts: settling on issue, on
@@ -55,14 +56,14 @@ invalid term sheets become error records.
 ## 6. Empirical Benchmarks & Performance Metrics
 
 Docker on a 2-vCPU x86-64 Linux VPS, Python 3.12.16, numpy 2.5.5, one thread, seed 42. Book:
-random bullet bonds maturing 30 days to 30 years after settlement (7-Dec-2026), coupons 4–12%,
+random bullet bonds maturing 30 days to 30 years after settlement, coupons 4–12%,
 annual to quarterly, four day counts; yields 5–10%, moved about 5bp per tick.
 
 A warm tick takes 2.67 ms p50 (3.03 ms p99) at 20,000 bonds and 13.7 ms (14.5 ms) at
 100,000; the first tick on a new date takes 26 and 125 ms, compiling 2.05 and 12.1 s.
 At 20,000 bonds that is 7.5 million bonds a second, 422 times the scalar pricer, at most 5.7e-14
 apart. Against QuantLib 1.44 on 50,000 random bonds the worst dirty-price error was 8.7e-12;
-amortising, zero-curve and record-date sets stay under 1e-11. A cold `make run` took 85 s.
+amortising, zero-curve and record-date sets stay under 1e-11. A cold `make run` took 92 s.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
