@@ -6,6 +6,7 @@ rejected) so nothing downstream has to defend against bad input.
 
 from __future__ import annotations
 
+import datetime as _dt
 from datetime import date
 from typing import Any, Literal
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .conventions import daycount
 from .conventions.calendar import ROLL_CONVENTIONS
+from .schedule import regular_dates
 
 Roll = Literal["Unadjusted", "Following", "ModifiedFollowing", "Preceding"]
 assert set(Roll.__args__) == set(ROLL_CONVENTIONS)
@@ -43,6 +45,19 @@ MARKET_CONVENTIONS: dict[str, dict[str, Any]] = {
 }
 
 
+class Amortization(BaseModel):
+    """One scheduled principal repayment, as a percentage of the ORIGINAL face value."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    date: _dt.date
+    principal_pct: float = Field(gt=0, le=100)
+
+
+# principal_pct may sum to 100 up to this much float rounding (e.g. 3 x 33.333...).
+PCT_TOLERANCE = 1e-9
+
+
 class TermSheet(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -61,6 +76,16 @@ class TermSheet(BaseModel):
     coupon_roll: Roll = "Unadjusted"
     redemption_roll: Roll = "Unadjusted"
     end_of_month: bool = False
+    # Principal repaid before maturity. Dates must be coupon dates (unadjusted
+    # schedule) in strictly increasing order; percentages are of the original
+    # face and must be positive. Whatever they leave unpaid (100 - sum) is
+    # redeemed at maturity, so a list summing to less than 100 is valid and the
+    # remainder is paid at maturity; a sum above 100, or 100 reached before
+    # maturity, is rejected. Coupons and accrued interest run on the notional
+    # outstanding; prices stay per 100 of ORIGINAL face. A repayment due before
+    # maturity is paid with that date's coupon (coupon_roll); redemption_roll
+    # applies to the maturity date only.
+    amortization: tuple[Amortization, ...] = ()
 
     @model_validator(mode="before")
     @classmethod
@@ -79,4 +104,22 @@ class TermSheet(BaseModel):
     def _dates(self) -> "TermSheet":
         if self.maturity_date <= self.issue_date:
             raise ValueError("maturity_date must be after issue_date")
+        if self.amortization:
+            self._check_amortization()
         return self
+
+    def _check_amortization(self) -> None:
+        dates = [a.date for a in self.amortization]
+        if any(b <= a for a, b in zip(dates, dates[1:])):
+            raise ValueError("amortization dates must be strictly increasing")
+        coupon_dates = set(regular_dates(self.issue_date, self.maturity_date, self.frequency, self.end_of_month)[1:])
+        for d in dates:
+            if d not in coupon_dates:
+                raise ValueError(f"amortization date {d} is not a coupon date of this bond (unadjusted schedule)")
+        total = sum(a.principal_pct for a in self.amortization)
+        if total > 100 + PCT_TOLERANCE:
+            raise ValueError(f"amortization principal_pct sums to {total:g}, more than 100")
+        if total >= 100 - PCT_TOLERANCE and dates[-1] < self.maturity_date:
+            raise ValueError(
+                f"amortization repays all principal on {dates[-1]}, before maturity_date {self.maturity_date}"
+            )

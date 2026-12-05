@@ -53,10 +53,59 @@
       "calendar": "WEEKENDS_ONLY",
       "coupon_roll": "Unadjusted",
       "redemption_roll": "Unadjusted",
-      "end_of_month": true
+      "end_of_month": true,
+      "amortization": []
     },
     "settle": "2017-02-18",
     "yield": -0.012854645918582683
   },
-  "seconds": 53.82
+  "amortizing": {
+    "cases": 10000,
+    "compared": 9959,
+    "reference": "QuantLib 1.44 AmortizingFixedRateBond; its prices per 100 outstanding rescaled to per 100 original face (tests/parity_ql.py)",
+    "max_abs_dirty_price_error": 8.242295734817162e-12,
+    "max_abs_accrued_error": 1.2434497875801753e-14,
+    "not_compared_known_convention_differences": {
+      "single-period stub: QuantLib's quasi-coupon grid spans more than one period": 29,
+      "stub notional date: QuantLib steps one tenor back from the first coupon date, off the bond's coupon day": 12
+    },
+    "worst_case": {
+      "error": 8.242295734817162e-12,
+      "term_sheet": {
+        "id": "P",
+        "market_convention": null,
+        "issue_date": "2004-01-31",
+        "maturity_date": "2029-10-08",
+        "coupon_rate": 0.10316665063376629,
+        "frequency": 12,
+        "face_value": 100.0,
+        "day_count": "ACT/360",
+        "calendar": "WEEKENDS_ONLY",
+        "coupon_roll": "Unadjusted",
+        "redemption_roll": "Unadjusted",
+        "end_of_month": false,
+        "amortization": [
+          {
+            "date": "2013-12-08",
+            "principal_pct": 21.14
+          },
+          {
+            "date": "2019-05-08",
+            "principal_pct": 13.93
+          },
+          {
+            "date": "2021-08-08",
+            "principal_pct": 8.58
+          },
+          {
+            "date": "2029-10-08",
+            "principal_pct": 56.35
+          }
+        ]
+      },
+      "settle": "2005-09-07",
+      "yield": -0.019863316625557913
+    }
+  },
+  "seconds": 122.35
 }

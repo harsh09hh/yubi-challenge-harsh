@@ -68,6 +68,12 @@ def test_sample_covers_the_indian_and_icma_conventions():
     assert xmas.pay_dates[-1] == D("2026-12-24")  # redemption: previous working day ...
     assert xmas.amounts[-1] == pytest.approx(100 + 8.10 * 183 / 365)  # ... with the full coupon
 
+    amort = compile_bond(s["NCD-AMORT-2028"])  # 25% of face repaid every 28-Jun, rest at maturity
+    assert amort.pay_dates[3] == D("2026-06-29")  # 28-Jun-2026 is a Sunday: paid with the coupon
+    assert amort.amounts[3] == pytest.approx(75 * 0.09 * 182 / 365 + 25)
+    # half the face is outstanding at settlement; accrued is per 100 of ORIGINAL face
+    assert pricing.accrued(amort, date(2026, 12, 7)) == pytest.approx(50 * 0.09 * 162 / 365)
+
     stub = compile_bond(s["ICMA-STUB-2031"])  # short first period inside notional 17-Sep -> 17-Mar
     assert stub.amounts[0] == pytest.approx(3.7 * 135 / 181)
     assert pricing.accrued(stub, date(2026, 12, 7)) == pytest.approx(3.7 * 35 / 181)

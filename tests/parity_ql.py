@@ -41,21 +41,44 @@ def ql_day_counter(ts: TermSheet) -> ql.DayCounter:
     }[ts.day_count]
 
 
-def ql_bond(ts: TermSheet) -> tuple[ql.FixedRateBond, ql.DayCounter]:
+def _notionals(ts: TermSheet, sched: ql.Schedule) -> list[float]:
+    """Notional outstanding in each coupon period, per 100 original face, read
+    straight off the term sheet (independent of bondengine's compile step)."""
+    repaid = {a.date: a.principal_pct for a in ts.amortization}
+    outstanding, notionals = 100.0, []
+    for d in list(sched.dates())[1:]:
+        notionals.append(outstanding)
+        outstanding -= repaid.get(date(d.year(), d.month(), d.dayOfMonth()), 0.0)
+    return notionals
+
+
+def ql_bond(ts: TermSheet) -> tuple[ql.Bond, ql.DayCounter]:
     dc = ql_day_counter(ts)
     sched = _schedule(ts, 12 // ts.frequency)
-    bond = ql.FixedRateBond(0, 100.0, sched, [ts.coupon_rate], dc, ql.Unadjusted, 100.0, _d(ts.issue_date))
+    if ts.amortization:
+        # Redemptions are the notional steps, the last one paid at maturity.
+        bond = ql.AmortizingFixedRateBond(
+            0, _notionals(ts, sched), sched, [ts.coupon_rate], dc, ql.Unadjusted, _d(ts.issue_date))
+    else:
+        bond = ql.FixedRateBond(0, 100.0, sched, [ts.coupon_rate], dc, ql.Unadjusted, 100.0, _d(ts.issue_date))
     return bond, dc
 
 
 def ql_prices(ts: TermSheet, settle: date, y: float) -> tuple[float, float]:
-    """Return (dirty price, accrued) per 100 face, as QuantLib computes them."""
+    """Return (dirty price, accrued) per 100 of ORIGINAL face, from QuantLib.
+
+    QuantLib quotes per 100 of the notional outstanding at settlement (after any
+    repayment on that date); bondengine quotes per 100 of original face, so
+    QuantLib's numbers are scaled by notional(settle) / 100. For a bullet bond
+    the factor is exactly 1.
+    """
     bond, dc = ql_bond(ts)
     s = _d(settle)
     freq = {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}[ts.frequency]
     clean = ql.BondFunctions.cleanPrice(bond, y, dc, ql.Compounded, freq, s)
     acc = ql.BondFunctions.accruedAmount(bond, s)
-    return clean + acc, acc
+    scale = bond.notional(s) / 100.0
+    return (clean + acc) * scale, acc * scale
 
 
 def known_difference(ts: TermSheet) -> str | None:

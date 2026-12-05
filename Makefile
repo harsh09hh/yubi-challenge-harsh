@@ -22,9 +22,9 @@ test:
 bench:
 	uv run python bench/bench.py --bonds 20000 --ticks 30
 
-## parity: 50,000 random bonds vs QuantLib -> results/parity.json
+## parity: 50,000 random bonds + 10,000 amortising bonds vs QuantLib -> results/parity.json
 parity:
-	uv run python scripts/parity.py --n 50000
+	uv run python scripts/parity.py --n 50000 --n-amortizing 10000
 
 verify:
 	uv run python scripts/verify_submission.py

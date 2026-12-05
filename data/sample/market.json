@@ -5,6 +5,7 @@
     {"id": "NCD-AAA-905-2029", "type": "clean_price", "value": 101.25},
     {"id": "NCD-SEBI-865-2030", "type": "clean_price", "value": 101.40},
     {"id": "NCD-SEBI-810-2026", "type": "yield", "value": 0.0790},
+    {"id": "NCD-AMORT-2028", "type": "yield", "value": 0.0850},
     {"id": "ICMA-STUB-2031", "type": "yield", "value": 0.0715},
     {"id": "CP-STUB-2027", "type": "yield", "value": 0.0745},
     {"id": "EOM-30E-2031", "type": "dirty_price", "value": 99.10},

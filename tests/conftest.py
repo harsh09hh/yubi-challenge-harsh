@@ -3,7 +3,7 @@
 import os
 from datetime import date, timedelta
 
-from hypothesis import settings
+from hypothesis import assume, settings
 from hypothesis import strategies as st
 
 # Locally Hypothesis explores new random cases every run (finds more bugs).
@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 settings.register_profile("ci", derandomize=True, print_blob=True)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 
+from bondengine.schedule import regular_dates
 from bondengine.termsheet import TermSheet
 
 SIMPLE_DAY_COUNTS = ["ACT/365F", "ACT/360", "30/360", "30E/360"]
@@ -35,8 +36,28 @@ def term_sheets(draw, day_counts=DAY_COUNTS):
 
 
 @st.composite
-def bond_and_settle(draw, day_counts=DAY_COUNTS):
+def amortizing_term_sheets(draw, day_counts=DAY_COUNTS):
+    """A term sheet repaying principal on 1-12 coupon dates before maturity (in
+    steps of 0.01% of face, always leaving something for maturity), sometimes
+    also listing the final redemption explicitly."""
     ts = draw(term_sheets(day_counts))
+    coupon_dates = regular_dates(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)[1:]
+    early = coupon_dates[:-1]
+    assume(early)
+    picks = sorted(draw(st.lists(st.integers(0, len(early) - 1), min_size=1,
+                                 max_size=min(len(early), 12), unique=True)))
+    # cumulative repaid, in 0.01% of face, strictly below 100%
+    cuts = sorted(draw(st.lists(st.integers(1, 9999), min_size=len(picks), max_size=len(picks), unique=True)))
+    pcts = [(b - a) / 100 for a, b in zip([0] + cuts, cuts)]
+    amortization = [{"date": early[i], "principal_pct": p} for i, p in zip(picks, pcts)]
+    if draw(st.booleans()):
+        amortization.append({"date": coupon_dates[-1], "principal_pct": 100 - cuts[-1] / 100})
+    return TermSheet.model_validate({**ts.model_dump(), "amortization": amortization})
+
+
+@st.composite
+def bond_and_settle(draw, day_counts=DAY_COUNTS, amortizing=False):
+    ts = draw(amortizing_term_sheets(day_counts) if amortizing else term_sheets(day_counts))
     span = (ts.maturity_date - ts.issue_date).days
     settle = ts.issue_date + timedelta(days=draw(st.integers(0, span - 1)))
     return ts, settle

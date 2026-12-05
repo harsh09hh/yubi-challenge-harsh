@@ -25,11 +25,15 @@ class CompiledBond:
     id: str
     day_count: str
     frequency: int
-    face: float
+    face: float  # ORIGINAL face value; prices are quoted per 100 of it
     coupon_rate: float
     # accrual periods (unadjusted), one entry per coupon
     accrual_start: np.ndarray  # datetime64[D]
     accrual_end: np.ndarray  # datetime64[D]
+    # face outstanding during each accrual period (coupons and accrued interest
+    # run on it) and the principal repaid at its end; principal.sum() == face
+    notional: np.ndarray  # float64
+    principal: np.ndarray  # float64
     # Reference periods, contiguous, dated back from maturity: the regular
     # coupon periods (ACT/ACT ICMA), or the coupon years (ACT/ACT SEBI,
     # ref_frequency = 1). The first one may start before issue (notional
@@ -81,13 +85,24 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
     ref_start = np.array(ref[:-1], dtype="datetime64[D]")
     ref_end = np.array(ref[1:], dtype="datetime64[D]")
     refs = (ref_start, ref_end, ref_f)
-    coupons = ts.face_value * ts.coupon_rate * dc.year_fraction(starts, ends, *refs)
 
+    # Principal repaid at the end of each accrual period. Interim repayments
+    # come from the term sheet; maturity repays whatever is still outstanding,
+    # so the total is the face value by construction.
+    principal = np.zeros(len(starts))
+    period_of = {d: i for i, d in enumerate(sched[1:])}
+    for a in ts.amortization:
+        principal[period_of[a.date]] = ts.face_value * a.principal_pct / 100.0
+    notional = ts.face_value - np.concatenate([[0.0], np.cumsum(principal[:-1])])
+    principal[-1] = notional[-1]
+    coupons = notional * ts.coupon_rate * dc.year_fraction(starts, ends, *refs)
+
+    # Interim repayments are paid with their coupon (coupon roll); only the
+    # maturity date uses the redemption roll (SEBI's rule names the maturity date).
     pay = [cal.adjust(d, ts.coupon_roll, calendar) for d in sched[1:-1]]
     pay.append(cal.adjust(sched[-1], ts.redemption_roll, calendar))
     pay_arr = np.array(pay, dtype="datetime64[D]")
-    amt = coupons.copy()
-    amt[-1] += ts.face_value  # redemption at par
+    amt = coupons + principal
 
     # Two flows can land on the same date after rolling; merge them.
     uniq, inv = np.unique(pay_arr, return_inverse=True)
@@ -105,6 +120,8 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
         coupon_rate=ts.coupon_rate,
         accrual_start=_freeze(starts),
         accrual_end=_freeze(ends),
+        notional=_freeze(notional),
+        principal=_freeze(principal),
         ref_frequency=ref_f,
         ref_start=_freeze(ref_start),
         ref_end=_freeze(ref_end),

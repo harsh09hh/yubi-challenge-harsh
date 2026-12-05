@@ -60,6 +60,9 @@ class BondBook:
         self.pay_ref = ref_offsets[self.owner] + np.concatenate([b.pay_ref_index for b in bonds])
         self.ref_freq = np.array([b.ref_frequency for b in bonds], dtype=float)
 
+        # outstanding fraction of original face in each accrual period (1.0 for bullets)
+        self.acc_factor = np.concatenate([b.notional / b.face for b in bonds])
+
         self.freq = np.array([b.frequency for b in bonds], dtype=float)
         self.face = np.array([b.face for b in bonds])
         self.rate = np.array([b.coupon_rate for b in bonds])
@@ -136,7 +139,7 @@ class BondBook:
                 yf[idx] = self._by_reference(idx, start[idx], ki, s, ki)
             else:
                 yf[idx] = dc.year_fraction(start[idx], s)
-        acc = np.where(s > start, self.rate * yf * 100.0, 0.0)  # % of face
+        acc = np.where(s > start, self.rate * yf * 100.0 * self.acc_factor[k], 0.0)  # % of original face
         return np.where(ok, acc, np.nan)
 
     def clean_prices(self, settle, yields) -> np.ndarray:

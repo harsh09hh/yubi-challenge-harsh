@@ -12,9 +12,10 @@ make run
 Builds the Docker image, prices the sample book, runs the full invariant test suite and a
 20,000-bond benchmark. Finishes in well under 3 minutes. Outputs land in `./results/`.
 
-The sample book (`data/sample/`) has eight bonds covering all six day counts and both market
+The sample book (`data/sample/`) has nine bonds covering all six day counts and both market
 presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose redemption falls on
-a holiday, and an ACT/ACT ICMA front stub. Two quotes are deliberately bad (an invalid term sheet,
+a holiday, an amortising NCD repaying a quarter of its face each year, and an ACT/ACT ICMA
+front stub. Two quotes are deliberately bad (an invalid term sheet,
 an unknown id) to show that a bad record produces an error entry and never stops the batch.
 
 Without `make`: `docker build -t yubi-bond-engine . && docker run --rm -v "$PWD/results:/app/results" yubi-bond-engine`
@@ -50,6 +51,26 @@ given explicitly always win):
 | `SEBI_CORPORATE` | `day_count: ACT/ACT SEBI`, `calendar: IN_NSE`, `coupon_roll: Following`, `redemption_roll: Preceding` |
 | `RBI_GSEC` | `day_count: 30/360`, `frequency: 2` |
 
+**Amortising bonds**: optional `amortization`, the principal repaid before maturity:
+```json
+"amortization": [{"date": "2025-01-15", "principal_pct": 25}, {"date": "2026-01-15", "principal_pct": 25}]
+```
+* Each `date` must be one of the bond's coupon dates (unadjusted schedule), in strictly
+  increasing order. Each `principal_pct` is a percentage of the **original** face and must be > 0.
+* The percentages may sum to at most 100. **Whatever they leave unpaid is redeemed at
+  maturity**, so the example above repays the last 50% at maturity. Listing the maturity date
+  is allowed but not needed. Reaching 100% before maturity is rejected (that date would be the
+  real maturity). A sum within 1e-9 of 100 counts as 100, so three entries of 100/3 work.
+* Coupons and accrued interest run on the notional outstanding in each coupon period.
+* **Prices, accrued interest and DV01 are per 100 of original face**, and so are price quotes
+  in `market.json`. With half the principal repaid, on a coupon date at yield = coupon, the
+  bond is worth 50. QuantLib's `AmortizingFixedRateBond` quotes per 100 of the notional
+  outstanding at settlement (it would say 100): multiply our price by 100 / outstanding % to
+  get its basis. `make parity` compares the two after exactly that conversion.
+* A repayment due before maturity is paid with that date's coupon, so it follows
+  `coupon_roll`. `redemption_roll` applies to the maturity date only, since SEBI's holiday
+  rule for redemptions is written for the maturity date.
+
 **Indian market conventions and their sources**
 
 * SEBI circular [CIR/IMD/DF-1/122/2016](https://www.sebi.gov.in/legal/circulars/nov-2016/clarification-on-aspects-related-to-day-count-convention-for-debt-securities-issued-under-the-sebi-issue-and-listing-of-debt-securities-regulations-2008_33659.html)
@@ -78,7 +99,7 @@ given explicitly always win):
  "quotes": [{"id": "GSEC-718-2033", "type": "yield", "value": 0.0662},
             {"id": "NCD-AAA-905-2029", "type": "clean_price", "value": 101.25}]}
 ```
-Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of face).
+Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of original face).
 
 **Output**: `results/prices.json`, one record per quote. An invalid bond or quote yields an
 `error` record and never aborts the batch.
@@ -90,7 +111,7 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of face).
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
 | Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
-| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
+| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds plus 10,000 random amortising bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
 | Benchmarks | `make bench` → `results/benchmarks.json` |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 

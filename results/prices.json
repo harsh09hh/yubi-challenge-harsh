@@ -68,6 +68,23 @@
     "yield": 0.079
   },
   {
+    "accrued": 1.9972602739726029,
+    "clean_price": 50.240509647657326,
+    "convexity": 1.5937480045879042,
+    "dirty_price": 52.237769921629926,
+    "dv01": 0.004930371070223493,
+    "id": "NCD-AMORT-2028",
+    "macaulay_duration": 0.9839454954564828,
+    "modified_duration": 0.943832609550583,
+    "quote": {
+      "id": "NCD-AMORT-2028",
+      "type": "yield",
+      "value": 0.085
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.085
+  },
+  {
     "accrued": 0.7154696132596685,
     "clean_price": 100.90931563893582,
     "convexity": 15.80563034960721,

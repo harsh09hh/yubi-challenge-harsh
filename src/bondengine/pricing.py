@@ -1,7 +1,10 @@
 """Scalar reference pricer: one bond at a time, written for clarity.
 
 This is the oracle the vectorised batch engine (book.py) is tested against.
-All prices are quoted as a percentage of face value (market convention).
+All prices are quoted as a percentage of the ORIGINAL face value. For an
+amortising bond that is the outstanding fraction times the price per 100
+outstanding (QuantLib's basis): at yield = coupon on a coupon date with half the
+principal repaid, the dirty price is 50, not 100.
 
 Yield convention: compounded at the coupon frequency, discounting each cash
 flow period by period from settlement, with year fractions in the bond's own
@@ -66,13 +69,13 @@ def first_period_time(bond: CompiledBond, s: np.datetime64, next_pay: np.datetim
 
 
 def accrued_amount(bond: CompiledBond, settle) -> float:
-    """Accrued interest in currency (per bond.face). Zero on a coupon date."""
+    """Accrued interest in currency, on the notional outstanding. Zero on a coupon date."""
     s = check_settlement(bond, settle)
     k = int(np.searchsorted(bond.accrual_end, s, side="right"))
     start = bond.accrual_start[k]
     if s <= start:
         return 0.0
-    return float(bond.face * bond.coupon_rate * bond.year_fraction(start, s))
+    return float(bond.notional[k] * bond.coupon_rate * bond.year_fraction(start, s))
 
 
 def _pct(bond: CompiledBond, x: float) -> float:
