@@ -24,8 +24,9 @@ COPY data ./data
 COPY README.md SUBMISSION.md ./
 RUN uv sync
 
-# Default: price the sample book, run the invariant suite, run a quick benchmark.
+# Default: price the sample book, run the invariant suite, run a quick benchmark, then write
+# results/report.html (a static page of all of it, for a browser).
 # Evaluators can price their own data:
 #   docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-engine \
 #       bondengine run --bonds /data/bonds.json --market /data/market.json --out results
-CMD ["sh", "-c", "bondengine run && pytest && python bench/bench.py --sizes 1000,10000,20000 --ticks 20 > /dev/null && cat results/benchmarks.json"]
+CMD ["sh", "-c", "bondengine run && pytest && python bench/bench.py --sizes 1000,10000,20000 --ticks 20 > /dev/null && bondengine report && cat results/benchmarks.json"]

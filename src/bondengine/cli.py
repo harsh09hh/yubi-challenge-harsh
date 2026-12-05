@@ -9,6 +9,10 @@ MARKET.json : {"settlement_date": "YYYY-MM-DD",
 
 Writes OUT/prices.json (one record per quote) and prints a summary table.
 
+    python -m bondengine report --results results/
+
+writes RESULTS/report.html, a static page of the JSON results for a browser (report.py).
+
 Yield quotes are priced together through the batch engine (BondBook): one
 vectorised pass for the whole file. Price quotes need a yield solve per bond,
 so they take the scalar path (pricing.py + solver.py), as does any yield quote
@@ -46,7 +50,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import curve as zc
-from . import pricing, solver
+from . import pricing, report, solver
 from .book import BondBook
 from .compile import compile_bond
 from .termsheet import TermSheet
@@ -295,9 +299,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--out", type=Path, default=Path("results"))
     r.add_argument("--scalar", action="store_true",
                    help="price every quote one at a time (the reference path) instead of yield quotes in one batch")
+    rp = sub.add_parser("report", help="write RESULTS/report.html from the JSON results, for a browser")
+    rp.add_argument("--results", type=Path, default=Path("results"))
     args = p.parse_args(argv)
     if args.cmd == "run":
         return run(args.bonds, args.market, args.out, batch=not args.scalar)
+    if args.cmd == "report":
+        try:
+            path = report.write_report(args.results)
+        except report.ReportError as e:
+            print(f"ERROR {e}", file=sys.stderr)
+            return 2
+        print(f"wrote {path} (open it in a browser)")
+        return 0
     return 2
 
 
