@@ -28,4 +28,4 @@ RUN uv sync
 # Evaluators can price their own data:
 #   docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-engine \
 #       bondengine run --bonds /data/bonds.json --market /data/market.json --out results
-CMD ["sh", "-c", "bondengine run && pytest -q && python bench/bench.py --sizes 1000,10000,20000 --ticks 20 > /dev/null && cat results/benchmarks.json"]
+CMD ["sh", "-c", "bondengine run && pytest && python bench/bench.py --sizes 1000,10000,20000 --ticks 20 > /dev/null && cat results/benchmarks.json"]
