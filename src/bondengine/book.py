@@ -28,8 +28,13 @@ holding the current accrual period, the next payment's is precomputed at
 compile time, so even those groups need no per-bond search. Results must match
 pricing.py (the scalar oracle); tests/test_book.py enforces that.
 
-Bonds that are not tradable at the settlement date (not yet issued, or fully
-repaid) get NaN instead of raising, so one bad bond never blocks a batch.
+Record dates (ex-coupon trading) are settlement-date work too: a bond settled
+after its next payment's record date skips that payment (later flows keep their
+times) and accrues negatively, exactly as in pricing.py.
+
+Bonds that are not tradable at the settlement date (not yet issued, fully
+repaid, or past their final record date) get NaN instead of raising, so one
+bad bond never blocks a batch.
 The cache holds one settlement date; a book is immutable, so it never goes
 stale. Concurrent use from threads is safe (worst case, a state is built twice).
 """
@@ -110,6 +115,13 @@ class BondBook:
 
         # outstanding fraction of original face in each accrual period (1.0 for bullets)
         self.acc_factor = np.concatenate([b.notional / b.face for b in bonds])
+        # Record dates: the last settlement date that still receives each payment.
+        # A bond without one gets a date that never comes, so no branch is needed.
+        never = np.datetime64("9999-12-31", "D")
+        self.pay_record = np.concatenate([
+            b.pay_record if b.pay_record.size else np.full(len(b.pay_dates), never) for b in bonds])
+        # global index of the payment carrying each accrual period's coupon
+        self.acc_pay = self.offsets[acc_owner] + np.concatenate([b.acc_pay_index for b in bonds])
 
         self.freq = np.array([b.frequency for b in bonds], dtype=float)
         self.face = np.array([b.face for b in bonds])
@@ -118,6 +130,7 @@ class BondBook:
         # Last day of life is the earlier of the scheduled maturity date and the
         # final payment (a Following roll can pay after the scheduled date).
         self.maturity = np.minimum(self.pay[self.offsets[1:] - 1], self.acc_end[self.acc_offsets[1:] - 1])
+        self.last_record = self.pay_record[self.offsets[1:] - 1]
 
         groups: dict[str, list[int]] = {}
         for i, b in enumerate(bonds):
@@ -139,7 +152,7 @@ class BondBook:
 
     def tradable(self, settle) -> np.ndarray:
         s = np.datetime64(settle, "D")
-        return (s >= self.issue) & (s < self.maturity)
+        return (s >= self.issue) & (s < self.maturity) & (s <= self.last_record)
 
     def _settlement(self, settle) -> _Settlement:
         s = np.datetime64(settle, "D")
@@ -163,29 +176,41 @@ class BondBook:
         k = self._current_period(s, ok)
         start = self.acc_start[k]
         next_pay = self.pay[first_safe]
+        # Settled after the next payment's record date: it goes to the holder of
+        # record. If it carries the current period's coupon, accrued turns negative.
+        ex = ok & (s > self.pay_record[first_safe])
+        ex_coupon = ex & (self.acc_pay[k] == first_safe)
         t0 = np.empty(self.n)
         acc_yf = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
+            e = idx[ex_coupon[idx]]
             if dc.needs_reference_periods:
                 # s and the period start lie in the reference period holding
                 # accrual period k; the next payment's was located at compile time.
                 ki, ri = self.acc_ref[k[idx]], self.pay_ref[first_safe[idx]]
                 acc_yf[idx] = self._by_reference(idx, start[idx], ki, s, ki)
                 t0[idx] = self._by_reference(idx, start[idx], ki, next_pay[idx], ri) - acc_yf[idx]
+                if e.size:  # minus (settlement -> period end); the period lies in one reference period
+                    ke = self.acc_ref[k[e]]
+                    acc_yf[e] = -self._by_reference(e, s, ke, self.acc_end[k[e]], ke)
             else:
                 acc_yf[idx] = dc.year_fraction(start[idx], s)
                 t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - acc_yf[idx]
+                if e.size:
+                    acc_yf[e] = -dc.year_fraction(s, self.acc_end[k[e]])
         acc = np.where(s > start, self.rate * acc_yf * 100.0 * self.acc_factor[k], 0.0)  # % of original face
 
-        # Compact: keep only the future flows of tradable bonds, bond by bond.
+        # Compact: keep only the flows tradable bonds still pay to the buyer, bond by
+        # bond. Times are measured from the next payment even when it is ex.
         bonds = np.flatnonzero(ok)
-        fb = first[bonds]
-        counts = self.offsets[bonds + 1] - fb
+        anchor = first[bonds]
+        fb = anchor + ex[bonds]
+        counts = self.offsets[bonds + 1] - fb  # >= 1: settling after the final record date is not tradable
         seg = np.zeros(len(bonds), dtype=np.int64)
         np.cumsum(counts[:-1], out=seg[1:])
         rep = np.repeat(np.arange(len(bonds)), counts)  # position in `bonds` of each kept flow
         flow = np.arange(int(counts.sum())) + (fb - seg)[rep]  # global flow index
-        t = t0[bonds][rep] + (self.cum[flow] - self.cum[fb][rep])
+        t = t0[bonds][rep] + (self.cum[flow] - self.cum[anchor][rep])
         return _Settlement(
             date=s, bonds=_frozen(bonds), seg=_frozen(seg), owner=_frozen(rep),
             freq=_frozen(self.freq[bonds]), face=_frozen(self.face[bonds]),

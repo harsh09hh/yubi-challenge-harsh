@@ -14,10 +14,10 @@ Builds the Docker image, prices the sample book, runs the full invariant test su
 benchmark on books of 1,000, 10,000 and 20,000 bonds. Finishes in well under 3 minutes.
 Outputs land in `./results/`.
 
-The sample book (`data/sample/`) has nine bonds covering all six day counts and both market
+The sample book (`data/sample/`) has ten bonds covering all six day counts and both market
 presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose redemption falls on
-a holiday, an amortising NCD repaying a quarter of its face each year, and an ACT/ACT ICMA
-front stub. Two quotes are deliberately bad (an invalid term sheet,
+a holiday, one trading ex-coupon on the settlement date (past its record date), an amortising
+NCD repaying a quarter of its face each year, and an ACT/ACT ICMA front stub. Two quotes are deliberately bad (an invalid term sheet,
 an unknown id) to show that a bad record produces an error entry and never stops the batch.
 The sample market also carries a zero curve. Its rates are illustrative, not a published
 curve; they exist to show the z-spread and key-rate duration output.
@@ -58,7 +58,7 @@ given explicitly always win):
 
 | Preset | Fills |
 |---|---|
-| `SEBI_CORPORATE` | `day_count: ACT/ACT SEBI`, `calendar: IN_NSE`, `coupon_roll: Following`, `redemption_roll: Preceding` |
+| `SEBI_CORPORATE` | `day_count: ACT/ACT SEBI`, `calendar: IN_NSE`, `coupon_roll: Following`, `redemption_roll: Preceding`, `record_date_days: 15` |
 | `RBI_GSEC` | `day_count: 30/360`, `frequency: 2` |
 
 **Amortising bonds**: optional `amortization`, the principal repaid before maturity:
@@ -81,6 +81,31 @@ given explicitly always win):
   `coupon_roll`. `redemption_roll` applies to the maturity date only, since SEBI's holiday
   rule for redemptions is written for the maturity date.
 
+**Record dates (ex-coupon trading)**: optional `record_date_days`, default 0 (no record date).
+```json
+"record_date_days": 15
+```
+* Each payment's record date is its scheduled (unadjusted) date minus that many calendar
+  days. The holder at the end of the record date receives the payment.
+* Settling on or before the record date is cum: the buyer gets the payment. Settling after
+  it is ex: the payment stays with the seller, the price leaves it out, and accrued interest
+  is negative, minus the interest from settlement to the coupon date. Later payments are
+  discounted exactly as before.
+* The whole payment goes ex, principal included, since SEBI's rule covers "repayment of
+  principal" too. Settling after the final record date is an error record: nothing is left
+  to buy.
+* It must be shorter than the shortest regular coupon period, so each period has a cum part.
+* The record date is not moved for holidays. Offer documents commonly add that a record date
+  on a trading holiday becomes the next trading day or a date the issuer notifies; that is
+  issue-specific and not modelled.
+* QuantLib's `exCouponPeriod` counts its ex date as ex, so `make parity` gives it
+  `record_date_days - 1` days. QuantLib counts back from the paid date rather than the
+  scheduled one; the two coincide on the unadjusted schedules `make parity` draws, so a
+  holiday-rolled payment's record date is checked by our own tests only
+  (`tests/test_indian_conventions.py`). Its ex-coupon rule covers coupons only, so an amortising bond
+  settled after a principal repayment's record date is counted as a known difference there,
+  and `tests/test_record_date.py` checks those cases against the cum price instead.
+
 **Indian market conventions and their sources**
 
 * SEBI circular [CIR/IMD/DF-1/122/2016](https://www.sebi.gov.in/legal/circulars/nov-2016/clarification-on-aspects-related-to-day-count-convention-for-debt-securities-issued-under-the-sebi-issue-and-listing-of-debt-securities-regulations-2008_33659.html)
@@ -95,6 +120,10 @@ given explicitly always win):
     (coupon years dated back from maturity). `tests/test_indian_conventions.py` reproduces both
     worked examples exactly, and QuantLib `ActualActual(ISMA, annual schedule)` checks it.
   * Payments only on days the Mumbai money market works.
+* SEBI (Issue and Listing of Non-Convertible Securities) Regulations, 2021, regulation 23(7),
+  inserted by the [2024 amendment](https://www.sebi.gov.in/legal/regulations/jul-2024/securities-and-exchange-board-of-india-issue-and-listing-of-non-convertible-securities-amendment-regulations-2024_84775.html)
+  (SEBI/LAD-NRO/GN/2024/190, 10-Jul-2024): the record date is fifteen days before the due
+  date of interest or principal. Hence `record_date_days: 15` in `SEBI_CORPORATE`.
 * `IN_NSE` = NSE Debt Segment trading holidays: 2025 from [NSE/DS/65902](https://nsearchives.nseindia.com/content/circulars/DS65902.pdf),
   2026 from [NSE/DS/71968](https://nsearchives.nseindia.com/content/circulars/DS71968.pdf) plus
   15-Jan-2026 from [NSE/DS/72239](https://nsearchives.nseindia.com/content/circulars/DS72239.pdf).
@@ -102,6 +131,9 @@ given explicitly always win):
   NSE had not published 2027 holidays when this was built, so 2027 has weekends only.
 * RBI G-secs: "In India day count convention for G-Secs is 30/360", coupons half-yearly
   ([RBI, Government Securities Market in India – A Primer](https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=711)).
+  The same primer describes a one-day shut period before each payment during which the
+  security cannot be traded, so no G-sec trade settles ex-coupon. `RBI_GSEC` sets no record
+  date, and settlement inside the shut period is not rejected.
 
 `market.json`: one settlement date and a quote per bond
 ```json
@@ -162,8 +194,8 @@ durations in years).
 |---|---|
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
-| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_cli_paths.py`, `tests/test_curve.py`, `tests/test_edge_cases.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
-| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds, 10,000 random amortising bonds and 10,000 bonds on random zero curves (price and z-spread) vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
+| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_cli_paths.py`, `tests/test_curve.py`, `tests/test_edge_cases.py`, `tests/test_record_date.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
+| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds, 10,000 random amortising bonds, 10,000 bonds on random zero curves (price and z-spread) and 10,000 bonds with record dates, about half settled ex-coupon, vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`, and principal past its record date, above) |
 | Benchmarks | `make bench` → `results/benchmarks.json` (1k / 10k / 20k / 100k bonds: compile, cold and warm tick) |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 
@@ -195,7 +227,7 @@ market tick ──────────────────────�
 ```bash
 make test      # unit + property + QuantLib parity tests
 make bench     # benchmark at 1k/10k/20k/100k bonds → results/benchmarks.json (100k needs ~1.6 GB RAM)
-make parity    # 50k random + 10k amortising + 10k zero-curve bonds vs QuantLib → results/parity.json
+make parity    # 50k random + 10k amortising + 10k zero-curve + 10k record-date bonds vs QuantLib → results/parity.json
 make verify    # repo structure + SUBMISSION.md template / word-count check
 make local     # everything without Docker (needs uv)
 ```

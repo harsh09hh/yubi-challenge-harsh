@@ -52,6 +52,11 @@ class CompiledBond:
     pay_ref_index: np.ndarray  # int64
     # cum_yf[k] = sum of year fractions pay_dates[0]->...->pay_dates[k]; cum_yf[0] = 0
     cum_yf: np.ndarray  # float64
+    # index into pay_dates of the payment carrying each accrual period's coupon
+    acc_pay_index: np.ndarray  # int64
+    # Record date of each payment: the last settlement date that still receives
+    # it (scheduled date - record_date_days). Empty when the bond has none.
+    pay_record: np.ndarray  # datetime64[D]
 
     @property
     def maturity(self) -> np.datetime64:
@@ -110,10 +115,19 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
 
     # Two flows can land on the same date after rolling; merge them.
     if n == 1 or np.all(pay_arr[1:] > pay_arr[:-1]):
-        uniq, merged = pay_arr, amt
+        uniq, merged, inv = pay_arr, amt, np.arange(n)
     else:
         uniq, inv = np.unique(pay_arr, return_inverse=True)
         merged = np.bincount(inv, weights=amt, minlength=len(uniq))
+
+    # Record dates run from the scheduled (unadjusted) dates, SEBI's "due date";
+    # a payment merging two periods takes the earlier record date.
+    if ts.record_date_days:
+        record = ends - np.timedelta64(ts.record_date_days, "D")
+        pay_record = np.full(len(uniq), np.datetime64("9999-12-31", "D"))
+        np.minimum.at(pay_record, inv, record)
+    else:
+        pay_record = np.empty(0, dtype="datetime64[D]")
 
     steps = np.zeros(len(uniq))
     if len(uniq) > 1:
@@ -141,4 +155,6 @@ def compile_bond(ts: TermSheet) -> CompiledBond:
         amounts=_freeze(merged),
         pay_ref_index=_freeze(daycount.reference_period_index(uniq, ref_start).astype(np.int64)),
         cum_yf=_freeze(np.cumsum(steps)),
+        acc_pay_index=_freeze(np.asarray(inv, dtype=np.int64)),
+        pay_record=_freeze(pay_record),
     )

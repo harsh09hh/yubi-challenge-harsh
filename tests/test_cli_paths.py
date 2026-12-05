@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 from bondengine import cli
 from bondengine.cli import Market, price_records
 from bondengine.termsheet import TermSheet
-from conftest import amortizing_term_sheets, curves, term_sheets, yields
+from conftest import amortizing_term_sheets, curves, record_date_term_sheets, term_sheets, yields
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample"
 
@@ -52,10 +52,12 @@ def assert_same_output(batch: list, scalar: list) -> None:
 
 @st.composite
 def books(draw):
-    """A bonds file and a market: bullet and amortising bonds, a common settlement date (some
-    bonds not yet issued or already matured), mostly yield quotes with some price quotes, unknown
-    ids and impossible yields mixed in, with or without a curve."""
-    sheets = draw(st.lists(st.one_of(term_sheets(), amortizing_term_sheets()), min_size=1, max_size=30))
+    """A bonds file and a market: bullet and amortising bonds, some with a record date, a common
+    settlement date (some bonds not yet issued, already matured, past their final record date or
+    trading ex-coupon), mostly yield quotes with some price quotes, unknown ids and impossible
+    yields mixed in, with or without a curve."""
+    sheets = draw(st.lists(st.one_of(term_sheets(), amortizing_term_sheets(), record_date_term_sheets()),
+                           min_size=1, max_size=30))
     sheets = [TermSheet.model_validate({**ts.model_dump(), "id": f"B{i}"}) for i, ts in enumerate(sheets)]
     lo = min(ts.issue_date for ts in sheets)
     span = (max(ts.maturity_date for ts in sheets) - lo).days
@@ -100,7 +102,7 @@ def test_all_yield_sample_book_goes_through_the_batch(tmp_path, capsys):
                         + flag) == 0
         outputs[name] = json.loads((out / "prices.json").read_text())
     text = capsys.readouterr().out
-    assert "priced 9/11" in text and "(9 yield quotes by the batch engine)" in text
+    assert "priced 10/12" in text and "(10 yield quotes by the batch engine)" in text
     assert "(0 yield quotes by the batch engine)" in text
     assert_same_output(outputs["batch"], outputs["scalar"])
     assert sum("error" in r for r in outputs["batch"]) == 2

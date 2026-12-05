@@ -23,9 +23,9 @@ test:
 bench:
 	uv run python bench/bench.py --sizes 1000,10000,20000,100000 --ticks 30
 
-## parity: 50,000 random bonds + 10,000 amortising + 10,000 on zero curves vs QuantLib -> results/parity.json
+## parity: 50,000 random bonds + 10,000 amortising + 10,000 on zero curves + 10,000 with record dates vs QuantLib -> results/parity.json
 parity:
-	uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --n-curve 10000
+	uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --n-curve 10000 --n-record 10000
 
 verify:
 	uv run python scripts/verify_submission.py

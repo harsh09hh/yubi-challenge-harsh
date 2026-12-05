@@ -54,7 +54,8 @@
       "coupon_roll": "Unadjusted",
       "redemption_roll": "Unadjusted",
       "end_of_month": true,
-      "amortization": []
+      "amortization": [],
+      "record_date_days": 0
     },
     "settle": "2017-02-18",
     "yield": -0.012854645918582683
@@ -101,7 +102,8 @@
             "date": "2029-10-08",
             "principal_pct": 56.35
           }
-        ]
+        ],
+        "record_date_days": 0
       },
       "settle": "2005-09-07",
       "yield": -0.019863316625557913
@@ -132,7 +134,8 @@
         "coupon_roll": "Unadjusted",
         "redemption_roll": "Unadjusted",
         "end_of_month": false,
-        "amortization": []
+        "amortization": [],
+        "record_date_days": 0
       },
       "settle": "2032-10-29",
       "curve_nodes": {
@@ -156,5 +159,41 @@
       "z_spread": 0.004720683272009765
     }
   },
-  "seconds": 60.25
+  "record_date": {
+    "cases": 10000,
+    "compared": 9237,
+    "compared_settled_ex": 5066,
+    "reference": "QuantLib 1.44 FixedRateBond / AmortizingFixedRateBond with exCouponPeriod = record_date_days - 1 days (QuantLib counts its ex-coupon date as ex); the same bonds off a random curve with DiscountingBondEngine and BondFunctions.zSpread",
+    "max_abs_dirty_price_error": 8.412825991399586e-12,
+    "max_abs_accrued_error": 1.2434497875801753e-14,
+    "curve_max_abs_dirty_price_error": 2.2168933355715126e-12,
+    "curve_max_abs_z_spread_error": 3.4997005293746497e-13,
+    "not_compared_known_convention_differences": {
+      "record date covers principal: SEBI's record date applies to repayments of principal, QuantLib's ex-coupon period only to coupons": 692,
+      "single-period stub: QuantLib's quasi-coupon grid spans more than one period": 59,
+      "stub notional date: QuantLib steps one tenor back from the first coupon date, off the bond's coupon day": 12
+    },
+    "worst_case": {
+      "error": 8.412825991399586e-12,
+      "term_sheet": {
+        "id": "P",
+        "market_convention": null,
+        "issue_date": "2026-09-13",
+        "maturity_date": "2055-10-22",
+        "coupon_rate": 0.04037392542081458,
+        "frequency": 12,
+        "face_value": 100.0,
+        "day_count": "ACT/365F",
+        "calendar": "WEEKENDS_ONLY",
+        "coupon_roll": "Unadjusted",
+        "redemption_roll": "Unadjusted",
+        "end_of_month": false,
+        "amortization": [],
+        "record_date_days": 6
+      },
+      "settle": "2033-12-20",
+      "yield": -0.018533202453141193
+    }
+  },
+  "seconds": 64.52
 }

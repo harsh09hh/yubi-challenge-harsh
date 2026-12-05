@@ -64,7 +64,7 @@
     "id": "NCD-AAA-905-2029",
     "key_rate_durations": [
       {
-        "duration": 0.02207177577846313,
+        "duration": 0.02207177577912183,
         "tenor_years": 0.5
       },
       {
@@ -280,6 +280,62 @@
     "z_spread": 0.025240951871116288
   },
   {
+    "accrued": -0.18410958904109606,
+    "clean_price": 100.46132749376662,
+    "convexity": 4.342777836242127,
+    "dirty_price": 100.27721790472552,
+    "dv01": 0.018350130518013215,
+    "id": "NCD-SEBI-EX-2028",
+    "key_rate_durations": [
+      {
+        "duration": 0.02003626013049586,
+        "tenor_years": 0.5
+      },
+      {
+        "duration": 0.06659566559913346,
+        "tenor_years": 1.0
+      },
+      {
+        "duration": 1.7760089118344364,
+        "tenor_years": 2.0
+      },
+      {
+        "duration": 0.04412868304266008,
+        "tenor_years": 3.0
+      },
+      {
+        "duration": 0.0,
+        "tenor_years": 5.0
+      },
+      {
+        "duration": 0.0,
+        "tenor_years": 7.0
+      },
+      {
+        "duration": 0.0,
+        "tenor_years": 10.0
+      },
+      {
+        "duration": 0.0,
+        "tenor_years": 15.0
+      },
+      {
+        "duration": 0.0,
+        "tenor_years": 30.0
+      }
+    ],
+    "macaulay_duration": 1.9045101904170672,
+    "modified_duration": 1.8299401301148854,
+    "quote": {
+      "id": "NCD-SEBI-EX-2028",
+      "type": "yield",
+      "value": 0.0815
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.0815,
+    "z_spread": 0.020351432797176126
+  },
+  {
     "accrued": 0.7154696132596685,
     "clean_price": 100.90931563893582,
     "convexity": 15.80563034960721,
@@ -344,7 +400,7 @@
     "id": "CP-STUB-2027",
     "key_rate_durations": [
       {
-        "duration": 0.4804009299478095,
+        "duration": 0.48040092994850736,
         "tenor_years": 0.5
       },
       {

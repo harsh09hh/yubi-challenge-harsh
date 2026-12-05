@@ -1,8 +1,8 @@
 """Large-scale differential test vs QuantLib. Writes results/parity.json.
 
-    uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --n-curve 10000 --seed 7
+    uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --n-curve 10000 --n-record 10000 --seed 7
 
-The amortising and zero-curve cases come from separate random streams, so the
+The amortising, zero-curve and record-date cases come from separate random streams, so the
 bullet-bond cases (and their numbers) do not depend on how many of those are run.
 """
 
@@ -65,7 +65,7 @@ def random_amortization(rng: np.random.Generator, ts: TermSheet) -> TermSheet | 
 def compare(cases, by_dc: dict | None, known: dict) -> tuple[list, list, tuple | None]:
     errs_p, errs_a, worst = [], [], None
     for ts, s, y in cases:
-        reason = known_difference(ts)
+        reason = known_difference(ts, s)
         if reason:  # documented convention difference, pinned in tests/test_icma.py
             known[reason] = known.get(reason, 0) + 1
             continue
@@ -93,23 +93,54 @@ def amortizing_cases(rng: np.random.Generator, n: int):
             yield am, s, y
 
 
+def random_curve(rng: np.random.Generator) -> tuple[list[int], list[float], float]:
+    """Zero curve (1-10 nodes on whole days out to 40y, rates -1%..15%, as
+    conftest.curve_nodes) and a z-spread of -3%..10%."""
+    k = int(rng.integers(1, 11))
+    days = sorted(int(d) for d in rng.choice(40 * 365, size=k, replace=False) + 1)
+    rates = [float(r) for r in rng.uniform(-0.01, 0.15, size=k)]
+    return days, rates, float(rng.uniform(-0.03, 0.10))
+
+
 def curve_cases(rng: np.random.Generator, n: int):
-    """Random bond (amortising half the time), random zero curve (1-10 nodes on whole days
-    out to 40y, rates -1%..15%, as conftest.curve_nodes) and a z-spread of -3%..10%."""
+    """Random bond (amortising half the time) with a random_curve."""
     for _ in range(n):
         ts, s, _ = random_case(rng)
         if rng.integers(0, 2):
             ts = random_amortization(rng, ts) or ts
-        k = int(rng.integers(1, 11))
-        days = sorted(int(d) for d in rng.choice(40 * 365, size=k, replace=False) + 1)
-        rates = [float(r) for r in rng.uniform(-0.01, 0.15, size=k)]
-        yield ts, s, days, rates, float(rng.uniform(-0.03, 0.10))
+        yield ts, s, *random_curve(rng)
+
+
+def record_date_cases(rng: np.random.Generator, n: int):
+    """Random bond (amortising half the time) with a record date of 1-30 days, shorter than its
+    shortest coupon period (as conftest.record_date_term_sheets). Settled half the time inside
+    the ex window of a random payment, otherwise anywhere up to the final record date."""
+    made, day = 0, np.timedelta64(1, "D")
+    while made < n:
+        ts, s, y = random_case(rng)
+        if rng.integers(0, 2):
+            ts = random_amortization(rng, ts) or ts
+        regular = regular_dates(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
+        shortest = min((b - a).days for a, b in zip(regular, regular[1:]))
+        if shortest < 2:
+            continue
+        days = int(rng.integers(1, min(30, shortest - 1) + 1))
+        ts = TermSheet.model_validate({**ts.model_dump(), "record_date_days": days})
+        b = compile_bond(ts)
+        lo, hi = b.accrual_start[0], b.pay_record[-1]
+        if rng.integers(0, 2) and len(b.pay_dates) > 1:
+            j = int(rng.integers(0, len(b.pay_dates) - 1))
+            lo, hi = max(b.pay_record[j] + day, lo), b.pay_dates[j] - day
+        if hi < lo:
+            continue
+        made += 1
+        yield ts, (lo + int(rng.integers(0, (hi - lo) // day + 1)) * day).item(), y
 
 
 def compare_curve(cases, known: dict) -> tuple[list, list, tuple | None]:
     errs_p, errs_z, worst = [], [], None
     for ts, s, days, rates, z in cases:
-        reason = known_difference(ts)
+        reason = known_difference(ts, s)
         if reason:
             known[reason] = known.get(reason, 0) + 1
             continue
@@ -131,6 +162,7 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=50_000)
     ap.add_argument("--n-amortizing", type=int, default=10_000)
     ap.add_argument("--n-curve", type=int, default=10_000)
+    ap.add_argument("--n-record", type=int, default=10_000)
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
@@ -144,6 +176,15 @@ def main() -> int:
         amortizing_cases(np.random.default_rng([args.seed, 1]), args.n_amortizing), None, am_known)
     cv_known: dict[str, int] = {}
     cv_p, cv_z, cv_worst = compare_curve(curve_cases(np.random.default_rng([args.seed, 2]), args.n_curve), cv_known)
+
+    # Record dates: the same bonds priced from a yield, then off a random curve.
+    rd_cases = list(record_date_cases(np.random.default_rng([args.seed, 3]), args.n_record))
+    rd_known: dict[str, int] = {}
+    rd_p, rd_a, rd_worst = compare(rd_cases, None, rd_known)
+    curve_rng = np.random.default_rng([args.seed, 4])
+    rd_cv_p, rd_cv_z, _ = compare_curve(((ts, s, *random_curve(curve_rng)) for ts, s, _ in rd_cases), {})
+    rd_ex = sum(1 for ts, s, _ in rd_cases if known_difference(ts, s) is None
+                and pricing.next_payment(compile_bond(ts), np.datetime64(s, "D"))[1])
     out = {
         "cases": args.n, "compared": len(errs_p), "seed": args.seed, "reference": "QuantLib 1.44 BondFunctions",
         "max_abs_dirty_price_error": max(errs_p), "max_abs_accrued_error": max(errs_a),
@@ -175,16 +216,32 @@ def main() -> int:
                 "error": cv_worst[0], "term_sheet": cv_worst[1], "settle": cv_worst[2],
                 "curve_nodes": cv_worst[3], "z_spread": cv_worst[4]},
         },
+        "record_date": {
+            "cases": args.n_record, "compared": len(rd_p), "compared_settled_ex": rd_ex,
+            "reference": "QuantLib 1.44 FixedRateBond / AmortizingFixedRateBond with exCouponPeriod = "
+                         "record_date_days - 1 days (QuantLib counts its ex-coupon date as ex); the same "
+                         "bonds off a random curve with DiscountingBondEngine and BondFunctions.zSpread",
+            "max_abs_dirty_price_error": max(rd_p, default=0.0),
+            "max_abs_accrued_error": max(rd_a, default=0.0),
+            "curve_max_abs_dirty_price_error": max(rd_cv_p, default=0.0),
+            "curve_max_abs_z_spread_error": max(rd_cv_z, default=0.0),
+            "not_compared_known_convention_differences": rd_known,
+            "worst_case": None if rd_worst is None else {
+                "error": rd_worst[0], "term_sheet": rd_worst[1], "settle": rd_worst[2], "yield": rd_worst[3]},
+        },
         "seconds": round(time.perf_counter() - t0, 2),
     }
     (ROOT / "results").mkdir(exist_ok=True)
     (ROOT / "results" / "parity.json").write_text(json.dumps(out, indent=2) + "\n")
     summary = {k: v for k, v in out.items() if k != "worst_case"}
-    for block in ("amortizing", "curve"):
+    for block in ("amortizing", "curve", "record_date"):
         summary[block] = {k: v for k, v in out[block].items() if k != "worst_case"}
     print(json.dumps(summary, indent=2))
+    rd = out["record_date"]
     worst_error = max(out["max_abs_dirty_price_error"], out["amortizing"]["max_abs_dirty_price_error"],
-                      out["curve"]["max_abs_dirty_price_error"], out["curve"]["max_abs_z_spread_error"])
+                      out["curve"]["max_abs_dirty_price_error"], out["curve"]["max_abs_z_spread_error"],
+                      rd["max_abs_dirty_price_error"], rd["max_abs_accrued_error"],
+                      rd["curve_max_abs_dirty_price_error"], rd["curve_max_abs_z_spread_error"])
     return 0 if worst_error < 1e-8 else 1
 
 

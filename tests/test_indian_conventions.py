@@ -92,15 +92,22 @@ def test_coupon_on_nse_holiday_rolls_forward_amount_unchanged():
 
 def test_redemption_on_nse_holiday_rolls_back_with_full_last_coupon():
     # 2-Oct-2026 (Friday, Gandhi Jayanti): redemption paid Thursday 1-Oct-2026.
-    b = compile_bond(TermSheet(id="H2", issue_date=date(2021, 10, 2), maturity_date=date(2026, 10, 2),
-                               coupon_rate=0.09, frequency=1, market_convention="SEBI_CORPORATE"))
+    sheet = dict(id="H2", issue_date=date(2021, 10, 2), maturity_date=date(2026, 10, 2),
+                 coupon_rate=0.09, frequency=1, market_convention="SEBI_CORPORATE")
+    b = compile_bond(TermSheet(**sheet))
     assert b.pay_dates[-1] == D("2026-10-01")
     assert b.accrual_end[-1] == D("2026-10-02")
     assert b.amounts[-1] == pytest.approx(100 + 9.0, abs=1e-12)
-    # still tradable on the day before the (rolled) redemption, not on it
-    assert pricing.accrued(b, date(2026, 9, 30)) == pytest.approx(9.0 * 363 / 365, abs=1e-12)
+    # SEBI's record date is 15 days before the due date (2-Oct, not the rolled 1-Oct): 17-Sep is
+    # the last settlement date that still receives the final coupon and redemption
+    assert pricing.accrued(b, date(2026, 9, 17)) == pytest.approx(9.0 * 350 / 365, abs=1e-12)
+    with pytest.raises(ValueError, match="after the final record date 2026-09-17"):
+        pricing.accrued(b, date(2026, 9, 18))
+    # without a record date: still tradable on the day before the (rolled) redemption, not on it
+    b0 = compile_bond(TermSheet(**sheet, record_date_days=0))
+    assert pricing.accrued(b0, date(2026, 9, 30)) == pytest.approx(9.0 * 363 / 365, abs=1e-12)
     with pytest.raises(ValueError):
-        pricing.accrued(b, date(2026, 10, 1))
+        pricing.accrued(b0, date(2026, 10, 1))
 
 
 def test_in_nse_calendar_matches_published_lists():
@@ -121,6 +128,7 @@ BASE = {"id": "P", "issue_date": "2024-01-10", "maturity_date": "2029-01-10", "c
 def test_sebi_preset_fills_defaults():
     ts = TermSheet.model_validate({**BASE, "market_convention": "SEBI_CORPORATE"})
     assert (ts.day_count, ts.calendar, ts.coupon_roll, ts.redemption_roll) == (SEBI, "IN_NSE", "Following", "Preceding")
+    assert ts.record_date_days == 15
 
 
 def test_rbi_preset_fills_defaults():

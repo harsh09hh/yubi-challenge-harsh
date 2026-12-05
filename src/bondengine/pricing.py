@@ -39,16 +39,29 @@ def check_settlement(bond: CompiledBond, settle) -> np.datetime64:
     # ends at the earlier of the two dates.
     if s >= bond.accrual_end[-1]:
         raise ValueError(f"{bond.id}: settlement {s} on/after maturity date {bond.accrual_end[-1]}")
+    if bond.pay_record.size and s > bond.pay_record[-1]:
+        raise ValueError(f"{bond.id}: settlement {s} after the final record date {bond.pay_record[-1]}; "
+                         "the last payment goes to the holder of record")
     return s
 
 
-def future_flows(bond: CompiledBond, settle) -> tuple[np.ndarray, np.ndarray]:
-    """Cash flows strictly after settlement and their discounting times."""
-    s = check_settlement(bond, settle)
+def next_payment(bond: CompiledBond, s: np.datetime64) -> tuple[int, bool]:
+    """Index of the first payment after settlement, and whether it is ex: settled after
+    its record date, so it goes to the holder of record, not to the buyer."""
     i = int(np.searchsorted(bond.pay_dates, s, side="right"))
+    return i, bool(bond.pay_record.size) and bool(s > bond.pay_record[i])
+
+
+def future_flows(bond: CompiledBond, settle) -> tuple[np.ndarray, np.ndarray]:
+    """Cash flows the buyer receives (after settlement, and not ex) and their discounting times."""
+    s = check_settlement(bond, settle)
+    i, ex = next_payment(bond, s)
     t0 = first_period_time(bond, s, bond.pay_dates[i])
     t = t0 + (bond.cum_yf[i:] - bond.cum_yf[i])
-    return bond.amounts[i:], t
+    # An ex payment drops out, but the flows after it keep their times, still
+    # measured through its date (QuantLib's stepwise discounting does the same).
+    skip = int(ex)
+    return bond.amounts[i + skip:], t[skip:]
 
 
 def first_period_time(bond: CompiledBond, s: np.datetime64, next_pay: np.datetime64) -> float:
@@ -69,12 +82,20 @@ def first_period_time(bond: CompiledBond, s: np.datetime64, next_pay: np.datetim
 
 
 def accrued_amount(bond: CompiledBond, settle) -> float:
-    """Accrued interest in currency, on the notional outstanding. Zero on a coupon date."""
+    """Accrued interest in currency, on the notional outstanding. Zero on a coupon date.
+
+    Negative when the bond trades ex-coupon: the seller receives the whole
+    coupon of the current period, so the buyer is owed the interest from
+    settlement to the coupon date (QuantLib's FixedRateCoupon.accruedAmount).
+    """
     s = check_settlement(bond, settle)
     k = int(np.searchsorted(bond.accrual_end, s, side="right"))
     start = bond.accrual_start[k]
     if s <= start:
         return 0.0
+    i, ex = next_payment(bond, s)
+    if ex and bond.acc_pay_index[k] == i:
+        return float(-bond.notional[k] * bond.coupon_rate * bond.year_fraction(s, bond.accrual_end[k]))
     return float(bond.notional[k] * bond.coupon_rate * bond.year_fraction(start, s))
 
 
@@ -133,4 +154,5 @@ def risk(bond: CompiledBond, settle, y: float) -> Risk:
     )
 
 
-__all__ = ["accrued", "accrued_amount", "check_yield", "clean_price", "dirty_price", "risk", "Risk", "future_flows"]
+__all__ = ["accrued", "accrued_amount", "check_yield", "clean_price", "dirty_price", "risk", "Risk", "future_flows",
+           "next_payment"]

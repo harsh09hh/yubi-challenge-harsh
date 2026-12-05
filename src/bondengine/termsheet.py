@@ -29,11 +29,16 @@ MARKET_CONVENTIONS: dict[str, dict[str, Any]] = {
     # previous working day (its Table 1 still pays the full last coupon);
     # payments only on days the Mumbai money market works (IN_NSE holds NSE
     # debt-segment holidays, which match CCIL's money-market list).
+    # Record date: SEBI (Issue and Listing of Non-Convertible Securities)
+    # Regulations, 2021, reg. 23(7), inserted by the 2024 amendment
+    # (SEBI/LAD-NRO/GN/2024/190): fixed "fifteen days prior to the due date of
+    # payment" of interest or principal.
     "SEBI_CORPORATE": {
         "day_count": "ACT/ACT SEBI",
         "calendar": "IN_NSE",
         "coupon_roll": "Following",
         "redemption_roll": "Preceding",
+        "record_date_days": 15,
     },
     # RBI, "Government Securities Market in India - A Primer"
     # (https://www.rbi.org.in/commonman/english/scripts/FAQs.aspx?Id=711):
@@ -86,6 +91,14 @@ class TermSheet(BaseModel):
     # maturity is paid with that date's coupon (coupon_roll); redemption_roll
     # applies to the maturity date only.
     amortization: tuple[Amortization, ...] = ()
+    # Record date, in calendar days before each scheduled payment date (coupon
+    # or principal). Whoever holds the bond on the record date receives the
+    # payment, so a buyer settling after it does not: the bond trades
+    # ex-coupon, accrued interest turns negative (the seller keeps the whole
+    # coupon and owes the buyer the interest from settlement to the coupon
+    # date), and the payment drops out of the price. Settling after the final
+    # record date is rejected: nothing is left to receive. 0 = no record date.
+    record_date_days: int = Field(default=0, ge=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -106,6 +119,14 @@ class TermSheet(BaseModel):
             raise ValueError("maturity_date must be after issue_date")
         if self.amortization:
             self._check_amortization()
+        if self.record_date_days:
+            regular = regular_dates(self.issue_date, self.maturity_date, self.frequency, self.end_of_month)
+            shortest = min((b - a).days for a, b in zip(regular, regular[1:]))
+            if self.record_date_days >= shortest:
+                raise ValueError(
+                    f"record_date_days {self.record_date_days} must be shorter than the shortest "
+                    f"coupon period ({shortest} days)"
+                )
         return self
 
     def _check_amortization(self) -> None:

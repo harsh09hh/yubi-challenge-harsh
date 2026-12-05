@@ -39,7 +39,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .compile import CompiledBond
-from .pricing import check_settlement
+from .pricing import check_settlement, next_payment
 
 KEY_TENORS = np.array([0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 30.0])
 BUMP = 1e-4  # 1bp
@@ -72,9 +72,11 @@ class ZeroCurve(BaseModel):
 
 
 def flows(bond: CompiledBond, curve: ZeroCurve, settle) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Cash flows paid strictly after settlement, their curve times (years) and zero rates."""
+    """Cash flows the buyer receives (after settlement, and not ex), their curve times
+    (years) and zero rates."""
     s = check_settlement(bond, settle)
-    i = int(np.searchsorted(bond.pay_dates, s, side="right"))
+    i, ex = next_payment(bond, s)
+    i += int(ex)
     t = (bond.pay_dates[i:] - s).astype(np.int64) / DAYS_PER_YEAR
     return bond.amounts[i:], t, curve.zero_rate(t)
 

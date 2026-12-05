@@ -93,6 +93,18 @@ def test_sample_covers_the_indian_and_icma_conventions():
     # half the face is outstanding at settlement; accrued is per 100 of ORIGINAL face
     assert pricing.accrued(amort, date(2026, 12, 7)) == pytest.approx(50 * 0.09 * 162 / 365)
 
+    # SEBI record date: 15 days before the 15-Dec-2026 coupon is 30-Nov, so settling on the
+    # sample date (7-Dec) is ex-coupon: the seller keeps that coupon and the buyer's accrued is
+    # minus the 8 days of interest left to 15-Dec
+    ex = compile_bond(s["NCD-SEBI-EX-2028"])
+    assert ex.pay_dates[1] == D("2026-12-15") and ex.pay_record[1] == D("2026-11-30")
+    assert pricing.accrued(ex, date(2026, 11, 30)) == pytest.approx(8.40 * 168 / 365)  # record date: cum
+    assert pricing.accrued(ex, date(2026, 12, 7)) == pytest.approx(-8.40 * 8 / 365)
+    cum = compile_bond(s["NCD-SEBI-EX-2028"].model_copy(update={"record_date_days": 0}))
+    y, coupon = 0.0815, 8.40 * 183 / 365
+    assert pricing.dirty_price(ex, date(2026, 12, 7), y) == pytest.approx(
+        pricing.dirty_price(cum, date(2026, 12, 7), y) - coupon * (1 + y / 2) ** (-2 * 8 / 365), abs=1e-12)
+
     stub = compile_bond(s["ICMA-STUB-2031"])  # short first period inside notional 17-Sep -> 17-Mar
     assert stub.amounts[0] == pytest.approx(3.7 * 135 / 181)
     assert pricing.accrued(stub, date(2026, 12, 7)) == pytest.approx(3.7 * 35 / 181)

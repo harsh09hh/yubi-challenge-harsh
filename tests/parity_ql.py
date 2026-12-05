@@ -2,10 +2,12 @@
 
 from datetime import date
 
+import numpy as np
 import QuantLib as ql
 
 from bondengine.compile import compile_bond
 from bondengine.conventions import daycount
+from bondengine.pricing import next_payment
 from bondengine.termsheet import TermSheet
 
 DAY_COUNTS = ["ACT/365F", "ACT/360", "30/360", "30E/360", "ACT/ACT ICMA", "ACT/ACT SEBI"]
@@ -52,15 +54,24 @@ def _notionals(ts: TermSheet, sched: ql.Schedule) -> list[float]:
     return notionals
 
 
+def _ex_coupon_period(ts: TermSheet) -> ql.Period:
+    """QuantLib trades ex from its ex-coupon date (payment - period) inclusive; ours from the day
+    after the record date (payment - record_date_days), so its period is one day shorter."""
+    return ql.Period(ts.record_date_days - 1, ql.Days) if ts.record_date_days > 1 else ql.Period()
+
+
 def ql_bond(ts: TermSheet) -> tuple[ql.Bond, ql.DayCounter]:
     dc = ql_day_counter(ts)
     sched = _schedule(ts, 12 // ts.frequency)
+    ex, none = _ex_coupon_period(ts), ql.NullCalendar()
     if ts.amortization:
         # Redemptions are the notional steps, the last one paid at maturity.
         bond = ql.AmortizingFixedRateBond(
-            0, _notionals(ts, sched), sched, [ts.coupon_rate], dc, ql.Unadjusted, _d(ts.issue_date))
+            0, _notionals(ts, sched), sched, [ts.coupon_rate], dc, ql.Unadjusted, _d(ts.issue_date),
+            ex, none, ql.Unadjusted, False)
     else:
-        bond = ql.FixedRateBond(0, 100.0, sched, [ts.coupon_rate], dc, ql.Unadjusted, 100.0, _d(ts.issue_date))
+        bond = ql.FixedRateBond(0, 100.0, sched, [ts.coupon_rate], dc, ql.Unadjusted, 100.0, _d(ts.issue_date),
+                                none, ex, none, ql.Unadjusted, False)
     return bond, dc
 
 
@@ -121,13 +132,24 @@ def ql_z_spread(ts: TermSheet, settle: date, curve: ql.ZeroCurve, dirty: float) 
     return ql.BondFunctions.zSpread(bond, price, curve, ql.Actual365Fixed(), ql.Continuous, ql.Annual, s, 1e-14, 200)
 
 
-def known_difference(ts: TermSheet) -> str | None:
+PRINCIPAL_EX = ("record date covers principal: SEBI's record date applies to repayments of principal, "
+                "QuantLib's ex-coupon period only to coupons")
+
+
+def known_difference(ts: TermSheet, settle: date | None = None) -> str | None:
     """Why QuantLib 1.44 legitimately prices this bond differently, or None.
 
-    Only reference-period day counts (ACT/ACT ICMA, ACT/ACT SEBI) with a
-    front stub are affected; see the ActualActualICMA docstring for the two
-    cases. tests/test_icma.py pins both with hand-computed values.
+    Reference-period day counts (ACT/ACT ICMA, ACT/ACT SEBI) with a front stub,
+    in two cases; see the ActualActualICMA docstring. tests/test_icma.py pins
+    both with hand-computed values. And, given a settlement date, an amortising
+    bond settled after the record date of a payment that repays principal: we
+    keep that principal from the buyer too (tests/test_record_date.py).
     """
+    if settle is not None and ts.record_date_days and ts.amortization:
+        b = compile_bond(ts)
+        i, ex = next_payment(b, np.datetime64(settle, "D"))
+        if ex and b.principal[b.acc_pay_index == i].sum() > 0:
+            return PRINCIPAL_EX
     if not daycount.get(ts.day_count).needs_reference_periods:
         return None
     b = compile_bond(ts)
