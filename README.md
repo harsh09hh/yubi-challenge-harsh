@@ -34,8 +34,11 @@ docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-
 Yield quotes are priced together by the batch engine in one vectorised pass; price quotes
 need a yield solve per bond, so they are priced one at a time. `--scalar` prices everything
 one at a time instead. The output is the same either way, to rounding (about 2e-16 relative
-on the sample book; `tests/test_cli_paths.py`). On 20,000 yield quotes the pricing step takes
-1.1 s instead of 8.0 s; compiling the term sheets (about 7 s) is then the larger cost.
+on the sample book; `tests/test_cli_paths.py`). On 20,000 random bonds quoted by yield, without
+a curve, pricing takes 0.7 s instead of 2.4 s, and compiling the term sheets (2.8 s) is then the
+larger cost. With a curve it takes 4.6 s instead of 6.7 s, since each bond's z-spread and
+key-rate durations are still solved one bond at a time. These are medians of three runs, in
+Docker on the 2-CPU Linux machine that produced `results/benchmarks.json`.
 
 **Input contract**
 
