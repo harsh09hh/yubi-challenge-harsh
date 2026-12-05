@@ -224,11 +224,11 @@
     "z_spread": 0.022479656631862275
   },
   {
-    "accrued": 1.9972602739726029,
+    "accrued": 1.9972602739726026,
     "clean_price": 50.240509647657326,
-    "convexity": 1.5937480045879042,
+    "convexity": 1.593748004587904,
     "dirty_price": 52.237769921629926,
-    "dv01": 0.004930371070223493,
+    "dv01": 0.004930371070223492,
     "id": "NCD-AMORT-2028",
     "key_rate_durations": [
       {
@@ -268,8 +268,8 @@
         "tenor_years": 30.0
       }
     ],
-    "macaulay_duration": 0.9839454954564828,
-    "modified_duration": 0.943832609550583,
+    "macaulay_duration": 0.9839454954564826,
+    "modified_duration": 0.9438326095505829,
     "quote": {
       "id": "NCD-AMORT-2028",
       "type": "yield",
@@ -324,8 +324,8 @@
         "tenor_years": 30.0
       }
     ],
-    "macaulay_duration": 3.718963434489102,
-    "modified_duration": 3.5905995022825032,
+    "macaulay_duration": 3.7189634344891025,
+    "modified_duration": 3.590599502282503,
     "quote": {
       "id": "ICMA-STUB-2031",
       "type": "yield",
@@ -340,7 +340,7 @@
     "clean_price": 100.2998584008823,
     "convexity": 0.4358537406523172,
     "dirty_price": 101.8109695119934,
-    "dv01": 0.005542643295139255,
+    "dv01": 0.005542643295139256,
     "id": "CP-STUB-2027",
     "key_rate_durations": [
       {
@@ -380,8 +380,8 @@
         "tenor_years": 30.0
       }
     ],
-    "macaulay_duration": 0.554544864229599,
-    "modified_duration": 0.5444053152333774,
+    "macaulay_duration": 0.5545448642295991,
+    "modified_duration": 0.5444053152333775,
     "quote": {
       "id": "CP-STUB-2027",
       "type": "yield",

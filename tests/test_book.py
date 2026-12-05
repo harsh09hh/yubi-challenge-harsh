@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import numpy as np
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -31,6 +32,40 @@ def test_batch_matches_scalar(sheets, data):
             continue
         assert abs(dirty[i] - exp_d) <= 1e-10 * max(1, exp_d)
         assert abs(acc[i] - exp_a) <= 1e-12
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.lists(term_sheets(), min_size=1, max_size=40), st.data())
+def test_batch_risk_matches_scalar(sheets, data):
+    """BondBook.risk == pricing.risk bond by bond; its dirty price is dirty_prices' exactly."""
+    bonds = [compile_bond(ts) for ts in sheets]
+    book = BondBook(bonds)
+    lo = min(ts.issue_date for ts in sheets)
+    settle = lo + timedelta(days=data.draw(st.integers(0, (max(ts.maturity_date for ts in sheets) - lo).days)))
+    ys = np.array(data.draw(st.lists(yields, min_size=len(bonds), max_size=len(bonds))))
+
+    r = book.risk(settle, ys)
+    np.testing.assert_array_equal(r.dirty, book.dirty_prices(settle, ys))
+    for i, b in enumerate(bonds):
+        try:
+            exp = pricing.risk(b, settle, ys[i])
+        except ValueError:  # not tradable at this date -> NaN everywhere
+            assert np.isnan([r.dirty[i], r.macaulay_duration[i], r.modified_duration[i],
+                             r.convexity[i], r.dv01[i]]).all()
+            continue
+        for k in ("dirty", "macaulay_duration", "modified_duration", "convexity", "dv01"):
+            assert getattr(r, k)[i] == pytest.approx(getattr(exp, k), rel=1e-12, abs=1e-15), k
+
+
+def test_batch_risk_rejects_invalid_yields_like_the_scalar_path():
+    from datetime import date
+
+    from bondengine.termsheet import TermSheet
+
+    b = compile_bond(TermSheet(id="Y", issue_date=date(2020, 1, 15), maturity_date=date(2030, 1, 15), coupon_rate=0.07))
+    r = BondBook([b, b, b]).risk(date(2026, 12, 7), [-2.0, np.nan, 0.07])  # 1 + y/2 = 0, NaN, fine
+    assert np.isnan(r.dirty[:2]).all() and np.isnan(r.convexity[:2]).all()
+    assert r.dirty[2] == pytest.approx(pricing.dirty_price(b, date(2026, 12, 7), 0.07), rel=1e-12)
 
 
 # --- settlement-date cache ----------------------------------------------------------------------

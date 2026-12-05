@@ -9,6 +9,13 @@ MARKET.json : {"settlement_date": "YYYY-MM-DD",
 
 Writes OUT/prices.json (one record per quote) and prints a summary table.
 
+Yield quotes are priced together through the batch engine (BondBook): one
+vectorised pass for the whole file. Price quotes need a yield solve per bond,
+so they take the scalar path (pricing.py + solver.py), as does any yield quote
+the batch cannot price cleanly, so its error message is the scalar path's.
+Both paths use the same formulas and agree to ~1e-15; `--scalar` prices
+everything one quote at a time, as a reference.
+
 Errors are handled at two levels:
   * a whole file that is unusable (unreadable, not JSON, NaN/Infinity, the
     wrong shape, a bad settlement date or curve) stops the run with exit code
@@ -35,10 +42,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import curve as zc
 from . import pricing, solver
+from .book import BondBook
 from .compile import compile_bond
 from .termsheet import TermSheet
 
@@ -127,7 +136,40 @@ def load_term_sheets(path: Path) -> tuple[dict[str, TermSheet], dict[str, str], 
     return sheets, rejected, warnings
 
 
+def _record(ts: TermSheet, settle: date, y: float, dirty: float, acc: float, mac: float, mod: float,
+            conv: float, dv01: float, curve: zc.ZeroCurve | None) -> dict:
+    """One output record from the yield-based numbers, whichever path computed them.
+    Every number is a plain Python float (the scalar path hands over numpy scalars)."""
+    y, dirty, acc, mac, mod, conv, dv01 = map(float, (y, dirty, acc, mac, mod, conv, dv01))
+    rec = {
+        "yield": y,
+        "dirty_price": dirty,
+        "accrued": acc,
+        "clean_price": dirty - acc,
+        "macaulay_duration": mac,
+        "modified_duration": mod,
+        "convexity": conv,
+        "dv01": dv01,
+    }
+    if curve is not None:
+        bond = compile_bond(ts)
+        z = solver.z_spread_from_dirty(bond, curve, settle, dirty)
+        krd = zc.key_rate_durations(bond, curve, settle, z)
+        rec["z_spread"] = float(z)
+        rec["key_rate_durations"] = [
+            {"tenor_years": float(k), "duration": float(d)} for k, d in zip(zc.KEY_TENORS, krd)
+        ]
+    # An absurd yield (say 1e6) underflows every discount factor to 0, and the
+    # durations become 0/0. Report it instead of writing NaN into the output.
+    numbers = [v for k, v in rec.items() if k != "key_rate_durations"]
+    numbers += [k["duration"] for k in rec.get("key_rate_durations", [])]
+    if not all(map(math.isfinite, numbers)):
+        raise ValueError(f"{ts.id}: results are not finite at yield {y}; the quote is out of range for this bond")
+    return rec
+
+
 def price_quote(ts: TermSheet, settle: date, qtype: str, value: float, curve: zc.ZeroCurve | None = None) -> dict:
+    """Scalar path: one quote, any type."""
     bond = compile_bond(ts)
     if qtype == "yield":
         y = value
@@ -139,43 +181,42 @@ def price_quote(ts: TermSheet, settle: date, qtype: str, value: float, curve: zc
         raise ValueError(f"unknown quote type {qtype!r}")
     r = pricing.risk(bond, settle, y)
     acc = pricing.accrued(bond, settle)
-    rec = {
-        "yield": y,
-        "dirty_price": r.dirty,
-        "accrued": acc,
-        "clean_price": r.dirty - acc,
-        "macaulay_duration": r.macaulay_duration,
-        "modified_duration": r.modified_duration,
-        "convexity": r.convexity,
-        "dv01": r.dv01,
-    }
-    if curve is not None:
-        z = solver.z_spread_from_dirty(bond, curve, settle, r.dirty)
-        krd = zc.key_rate_durations(bond, curve, settle, z)
-        rec["z_spread"] = z
-        rec["key_rate_durations"] = [
-            {"tenor_years": float(k), "duration": float(d)} for k, d in zip(zc.KEY_TENORS, krd)
-        ]
-    # An absurd yield (say 1e6) underflows every discount factor to 0, and the
-    # durations become 0/0. Report it instead of writing NaN into the output.
-    numbers = [v for k, v in rec.items() if k != "key_rate_durations"]
-    numbers += [k["duration"] for k in rec.get("key_rate_durations", [])]
-    if not all(math.isfinite(v) for v in numbers):
-        raise ValueError(f"{ts.id}: results are not finite at yield {y}; the quote is out of range for this bond")
-    return rec
+    return _record(ts, settle, y, r.dirty, acc, r.macaulay_duration, r.modified_duration, r.convexity, r.dv01,
+                   curve)
 
 
-def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
-    t_start = time.perf_counter()
-    try:
-        sheets, rejected, warnings = load_term_sheets(bonds_path)
-        market = load_market(market_path)
-    except InputError as e:
-        print(f"ERROR {e}", file=sys.stderr)
-        return 2
+def price_yields_batch(items: list[tuple[TermSheet, float]], settle: date,
+                       curve: zc.ZeroCurve | None = None) -> list[dict | None]:
+    """Batch path: every (term sheet, yield) through one BondBook in a single vectorised pass.
+
+    None marks a quote the batch could not price cleanly (not tradable at settlement,
+    yield with 1 + y/f <= 0, a non-finite result, a failed z-spread). The caller prices
+    those on the scalar path, which raises the reason, so error records do not depend
+    on which path was taken.
+    """
+    book = BondBook([compile_bond(ts) for ts, _ in items])
+    ys = np.array([y for _, y in items], dtype=float)
+    r, acc = book.risk(settle, ys), book.accrued(settle)
+    cols = np.column_stack([r.dirty, acc, r.macaulay_duration, r.modified_duration, r.convexity, r.dv01])
+    ok = np.isfinite(cols).all(axis=1)
+    out: list[dict | None] = []
+    for i, (ts, y) in enumerate(items):
+        if not ok[i]:
+            out.append(None)
+            continue
+        try:
+            out.append(_record(ts, settle, float(y), *map(float, cols[i]), curve))
+        except ValueError:
+            out.append(None)
+    return out
+
+
+def price_records(sheets: dict[str, TermSheet], rejected: dict[str, str], market: Market,
+                  batch: bool = True) -> tuple[list[dict], int]:
+    """One record per quote, in quote order; and how many were priced by the batch engine."""
     settle, curve = market.settlement_date, market.curve
-
     records: list[dict] = []
+    todo: list[tuple[dict, TermSheet, Quote]] = []
     for q in market.quotes:
         rec = {"id": q.get("id") if isinstance(q, dict) else None, "settlement_date": settle.isoformat(), "quote": q}
         try:
@@ -183,14 +224,38 @@ def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
         except ValidationError as e:
             rec["error"] = f"invalid quote: {_messages(e, 'quote')}"
         else:
-            if quote.id not in sheets:
-                rec["error"] = rejected.get(quote.id, "no term sheet with this id")
+            if quote.id in sheets:
+                todo.append((rec, sheets[quote.id], quote))
             else:
-                try:
-                    rec.update(price_quote(sheets[quote.id], settle, quote.type, quote.value, curve))
-                except ValueError as e:
-                    rec["error"] = str(e)
+                rec["error"] = rejected.get(quote.id, "no term sheet with this id")
         records.append(rec)
+
+    fast = [item for item in todo if batch and item[2].type == "yield"]
+    done: set[int] = set()
+    if fast:
+        for (rec, _, _), result in zip(fast, price_yields_batch([(ts, q.value) for _, ts, q in fast], settle, curve)):
+            if result is not None:
+                rec.update(result)
+                done.add(id(rec))
+    for rec, ts, quote in todo:
+        if id(rec) not in done:
+            try:
+                rec.update(price_quote(ts, settle, quote.type, quote.value, curve))
+            except ValueError as e:
+                rec["error"] = str(e)
+    return records, len(done)
+
+
+def run(bonds_path: Path, market_path: Path, out_dir: Path, batch: bool = True) -> int:
+    t_start = time.perf_counter()
+    try:
+        sheets, rejected, warnings = load_term_sheets(bonds_path)
+        market = load_market(market_path)
+    except InputError as e:
+        print(f"ERROR {e}", file=sys.stderr)
+        return 2
+    curve = market.curve
+    records, n_batch = price_records(sheets, rejected, market, batch)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     # allow_nan=False: the output stays strict JSON (price_quote rejects non-finite
@@ -215,6 +280,7 @@ def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
     digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
     print(
         f"\npriced {len(ok)}/{len(records)} in {1000 * (time.perf_counter() - t_start):.1f} ms"
+        f" ({n_batch} yield quotes by the batch engine)"
         f" | output sha256 {digest} | wrote {out_dir / 'prices.json'}"
     )
     return 0
@@ -227,9 +293,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--bonds", type=Path, default=Path("data/sample/bonds.json"))
     r.add_argument("--market", type=Path, default=Path("data/sample/market.json"))
     r.add_argument("--out", type=Path, default=Path("results"))
+    r.add_argument("--scalar", action="store_true",
+                   help="price every quote one at a time (the reference path) instead of yield quotes in one batch")
     args = p.parse_args(argv)
     if args.cmd == "run":
-        return run(args.bonds, args.market, args.out)
+        return run(args.bonds, args.market, args.out, batch=not args.scalar)
     return 2
 
 

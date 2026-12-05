@@ -31,6 +31,12 @@ docker run --rm -v "$PWD/mydata:/data" -v "$PWD/results:/app/results" yubi-bond-
     bondengine run --bonds /data/bonds.json --market /data/market.json --out results
 ```
 
+Yield quotes are priced together by the batch engine in one vectorised pass; price quotes
+need a yield solve per bond, so they are priced one at a time. `--scalar` prices everything
+one at a time instead. The output is the same either way, to rounding (about 2e-16 relative
+on the sample book; `tests/test_cli_paths.py`). On 20,000 yield quotes the pricing step takes
+1.1 s instead of 8.0 s; compiling the term sheets (about 7 s) is then the larger cost.
+
 **Input contract**
 
 `bonds.json`: a list of term sheets
@@ -156,7 +162,7 @@ durations in years).
 |---|---|
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
-| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_curve.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
+| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_cli_paths.py`, `tests/test_curve.py`, `tests/test_edge_cases.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
 | No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds, 10,000 random amortising bonds and 10,000 bonds on random zero curves (price and z-spread) vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
 | Benchmarks | `make bench` → `results/benchmarks.json` (1k / 10k / 20k / 100k bonds: compile, cold and warm tick) |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
@@ -172,10 +178,13 @@ market tick ──────────────────────�
 
 * `compile.py` — the core idea: a bond's cash flows depend only on its term sheet, so they
   are built once. Repricing a market tick is pure array arithmetic.
-* `book.py` — batch engine: whole book priced with `reduceat`, no per-bond loop. Everything
+* `book.py` — batch engine: whole book priced (and its duration, convexity and DV01
+  computed) with `reduceat`, no per-bond loop. Everything
   that depends only on the settlement date (tradable bonds, future flows, discount times,
   accrued) is built on the first tick of a date and cached; later ticks only change yields, so
   a tick is one log per bond, one `exp` per future flow and a segmented sum.
+* `cli.py` — input validation, then yield quotes through `book.py` in one batch and price
+  quotes through `solver.py` + `pricing.py`.
 * `pricing.py` — scalar reference pricer; the oracle the batch engine is tested against.
 * `curve.py` — pricing off a zero curve, and key-rate durations by bump and reprice.
 * `solver.py` — yield and z-spread from price: Newton, with a guaranteed Brent fallback.

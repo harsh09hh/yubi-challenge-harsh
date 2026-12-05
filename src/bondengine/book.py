@@ -12,6 +12,8 @@ live in [offsets[b], offsets[b+1])). Work is split by what it depends on:
     4. one rate per bond, r = -f * log(1 + y/f)
     5. discount every future flow at once: amount * exp(r * t)
     6. sum flows back per bond                                 (np.add.reduceat)
+       (risk() also sums t * PV and t * (f t + 1) / f * PV the same way, for
+       duration, convexity and DV01: the scalar pricer's formulas, per segment)
 
 exp(r * t) equals the scalar pricer's (1 + y/f) ** (-f * t) mathematically; it
 takes the log of the same rounded base, so the two agree to ~1e-15 relative,
@@ -46,6 +48,18 @@ from .conventions import daycount
 def _frozen(a: np.ndarray) -> np.ndarray:
     a.setflags(write=False)
     return a
+
+
+@dataclass(frozen=True)
+class BookRisk:
+    """Per-bond results of BondBook.risk, same meaning as pricing.Risk; NaN where the
+    bond is not tradable or the yield is invalid (1 + y/f <= 0)."""
+
+    dirty: np.ndarray
+    macaulay_duration: np.ndarray
+    modified_duration: np.ndarray
+    convexity: np.ndarray
+    dv01: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -178,12 +192,9 @@ class BondBook:
             amt=_frozen(self.amt[flow]), t=_frozen(t), accrued=_frozen(np.where(ok, acc, np.nan)),
         )
 
-    def dirty_prices(self, settle, yields) -> np.ndarray:
-        st = self._settlement(settle)
+    def _discount(self, st: _Settlement, yields) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(1 + y/f) and whether it is > 0, per tradable bond; PV of every future flow."""
         y = np.broadcast_to(np.asarray(yields, dtype=float), (self.n,))
-        out = np.full(self.n, np.nan)
-        if len(st.bonds) == 0:
-            return out
         base = 1 + y[st.bonds] / st.freq
         good = base > 0
         rate = -st.freq * np.log(np.where(good, base, 1.0))  # one log per bond
@@ -192,9 +203,39 @@ class BondBook:
         pv *= st.t
         np.exp(pv, out=pv)  # one exp per flow
         pv *= st.amt
+        return base, good, pv
+
+    def dirty_prices(self, settle, yields) -> np.ndarray:
+        st = self._settlement(settle)
+        out = np.full(self.n, np.nan)
+        if len(st.bonds) == 0:
+            return out
+        _, good, pv = self._discount(st, yields)
         dirty = np.add.reduceat(pv, st.seg) * 100.0 / st.face
         out[st.bonds] = np.where(good, dirty, np.nan)
         return out
+
+    def risk(self, settle, yields) -> BookRisk:
+        """pricing.risk for every bond at once: the same analytic formulas, with each
+        sum over a bond's flows done as a segmented sum."""
+        st = self._settlement(settle)
+        cols = {k: np.full(self.n, np.nan) for k in BookRisk.__dataclass_fields__}
+        if len(st.bonds) == 0:
+            return BookRisk(**cols)
+        base, good, pv = self._discount(st, yields)
+        f, t = st.freq[st.owner], st.t
+        # A bond with an invalid yield (base <= 0) or a price that underflows to 0
+        # divides by zero here; its entries are NaN either way, so no warning.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            p = np.add.reduceat(pv, st.seg)
+            tpv = np.add.reduceat(t * pv, st.seg)
+            dp = -tpv / base  # dP/dy
+            d2p = np.add.reduceat(t * (f * t + 1) / f * pv, st.seg) / base**2  # d2P/dy2
+            for k, v in (("dirty", p * 100.0 / st.face), ("macaulay_duration", tpv / p),
+                         ("modified_duration", -dp / p), ("convexity", d2p / p),
+                         ("dv01", -dp * 1e-4 * 100.0 / st.face)):
+                cols[k][st.bonds] = np.where(good, v, np.nan)
+        return BookRisk(**cols)
 
     def accrued(self, settle) -> np.ndarray:
         return self._settlement(settle).accrued.copy()
