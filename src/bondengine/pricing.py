@@ -31,6 +31,11 @@ def check_settlement(bond: CompiledBond, settle) -> np.datetime64:
         raise ValueError(f"{bond.id}: settlement {s} before issue {bond.accrual_start[0]}")
     if s >= bond.maturity:
         raise ValueError(f"{bond.id}: settlement {s} on/after final payment {bond.maturity}")
+    # A Following roll can pay redemption after the scheduled maturity date.
+    # Accrual has ended there and no coupon period is left, so the bond's life
+    # ends at the earlier of the two dates.
+    if s >= bond.accrual_end[-1]:
+        raise ValueError(f"{bond.id}: settlement {s} on/after maturity date {bond.accrual_end[-1]}")
     return s
 
 

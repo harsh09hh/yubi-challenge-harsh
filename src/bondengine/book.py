@@ -64,7 +64,9 @@ class BondBook:
         self.face = np.array([b.face for b in bonds])
         self.rate = np.array([b.coupon_rate for b in bonds])
         self.issue = self.acc_start[self.acc_offsets[:-1]]
-        self.maturity = self.pay[self.offsets[1:] - 1]
+        # Last day of life is the earlier of the scheduled maturity date and the
+        # final payment (a Following roll can pay after the scheduled date).
+        self.maturity = np.minimum(self.pay[self.offsets[1:] - 1], self.acc_end[self.acc_offsets[1:] - 1])
 
         groups: dict[str, list[int]] = {}
         for i, b in enumerate(bonds):

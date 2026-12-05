@@ -98,6 +98,25 @@ def test_settlement_outside_life_rejected():
         pricing.dirty_price(b, date(2019, 12, 31), 0.07)
 
 
+def test_settlement_between_scheduled_maturity_and_rolled_redemption_rejected():
+    """Maturity 29-Jan-2022 is a Saturday; Following pays redemption on Monday 31-Jan.
+    Settling on the 29th or 30th used to index past the last accrual period."""
+    from bondengine.book import BondBook
+    from bondengine.termsheet import TermSheet
+    from datetime import date
+
+    b = compile_bond(TermSheet(id="X", issue_date=date(2020, 1, 29), maturity_date=date(2022, 1, 29),
+                               coupon_rate=0.07, redemption_roll="Following"))
+    assert b.pay_dates[-1] == np.datetime64("2022-01-31")
+    book = BondBook([b])
+    for d in (date(2022, 1, 29), date(2022, 1, 30)):
+        with pytest.raises(ValueError, match="maturity date"):
+            pricing.dirty_price(b, d, 0.07)
+        assert np.isnan(book.dirty_prices(d, 0.07)[0]) and np.isnan(book.accrued(d)[0])
+    last = date(2022, 1, 28)
+    assert book.dirty_prices(last, 0.07)[0] == pytest.approx(pricing.dirty_price(b, last, 0.07), abs=1e-12)
+
+
 def test_solver_rejects_impossible_price():
     from bondengine.termsheet import TermSheet
     from datetime import date
