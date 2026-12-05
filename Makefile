@@ -14,13 +14,14 @@ local:
 	uv sync --frozen
 	uv run bondengine run
 	uv run pytest
-	uv run python bench/bench.py
+	uv run python bench/bench.py --sizes 1000,10000,20000 --ticks 20
 
 test:
 	uv run pytest
 
+## bench: 1k / 10k / 20k / 100k bonds (100k needs ~1.6 GB RAM) -> results/benchmarks.json
 bench:
-	uv run python bench/bench.py --bonds 20000 --ticks 30
+	uv run python bench/bench.py --sizes 1000,10000,20000,100000 --ticks 30
 
 ## parity: 50,000 random bonds + 10,000 amortising bonds vs QuantLib -> results/parity.json
 parity:

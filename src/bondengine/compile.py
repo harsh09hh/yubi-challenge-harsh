@@ -16,7 +16,7 @@ import numpy as np
 
 from .conventions import calendar as cal
 from .conventions import daycount
-from .schedule import regular_dates
+from .schedule import regular_dates_array
 from .termsheet import TermSheet
 
 
@@ -72,45 +72,56 @@ def _freeze(a: np.ndarray) -> np.ndarray:
 def compile_bond(ts: TermSheet) -> CompiledBond:
     dc = daycount.get(ts.day_count)
     calendar = cal.load(ts.calendar)
-    regular = regular_dates(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
-    sched = [ts.issue_date] + regular[1:]
-
-    starts = np.array(sched[:-1], dtype="datetime64[D]")
-    ends = np.array(sched[1:], dtype="datetime64[D]")
+    # All dates stay datetime64[D] arrays from here on; no per-date Python work
+    # except one entry per amortisation instalment.
+    regular = regular_dates_array(ts.issue_date, ts.maturity_date, ts.frequency, ts.end_of_month)
+    starts = regular[:-1].copy()
+    starts[0] = np.datetime64(ts.issue_date, "D")  # first accrual starts at issue
+    ends = regular[1:]
     # Coupon years are every f-th regular date back from maturity, so each
     # accrual period lies inside one reference period either way.
     ref_f = dc.reference_frequency or ts.frequency
-    ref = regular if ref_f == ts.frequency else regular_dates(
+    ref = regular if ref_f == ts.frequency else regular_dates_array(
         ts.issue_date, ts.maturity_date, ref_f, ts.end_of_month)
-    ref_start = np.array(ref[:-1], dtype="datetime64[D]")
-    ref_end = np.array(ref[1:], dtype="datetime64[D]")
+    ref_start, ref_end = ref[:-1], ref[1:]
     refs = (ref_start, ref_end, ref_f)
 
     # Principal repaid at the end of each accrual period. Interim repayments
     # come from the term sheet; maturity repays whatever is still outstanding,
     # so the total is the face value by construction.
-    principal = np.zeros(len(starts))
-    period_of = {d: i for i, d in enumerate(sched[1:])}
-    for a in ts.amortization:
-        principal[period_of[a.date]] = ts.face_value * a.principal_pct / 100.0
-    notional = ts.face_value - np.concatenate([[0.0], np.cumsum(principal[:-1])])
+    n = len(starts)
+    principal = np.zeros(n)
+    if ts.amortization:
+        for a in ts.amortization:  # dates were validated to be coupon dates
+            principal[int(np.searchsorted(ends, np.datetime64(a.date, "D")))] = ts.face_value * a.principal_pct / 100.0
+        notional = ts.face_value - np.concatenate([[0.0], np.cumsum(principal[:-1])])
+    else:
+        notional = np.full(n, ts.face_value)
     principal[-1] = notional[-1]
-    coupons = notional * ts.coupon_rate * dc.year_fraction(starts, ends, *refs)
+    period_yf = dc.year_fraction(starts, ends, *refs)
+    coupons = notional * ts.coupon_rate * period_yf
 
     # Interim repayments are paid with their coupon (coupon roll); only the
     # maturity date uses the redemption roll (SEBI's rule names the maturity date).
-    pay = [cal.adjust(d, ts.coupon_roll, calendar) for d in sched[1:-1]]
-    pay.append(cal.adjust(sched[-1], ts.redemption_roll, calendar))
-    pay_arr = np.array(pay, dtype="datetime64[D]")
+    pay_arr = np.empty(n, dtype="datetime64[D]")
+    pay_arr[:-1] = cal.adjust_array(ends[:-1], ts.coupon_roll, calendar)
+    pay_arr[-1:] = cal.adjust_array(ends[-1:], ts.redemption_roll, calendar)
     amt = coupons + principal
 
     # Two flows can land on the same date after rolling; merge them.
-    uniq, inv = np.unique(pay_arr, return_inverse=True)
-    merged = np.bincount(inv, weights=amt, minlength=len(uniq))
+    if n == 1 or np.all(pay_arr[1:] > pay_arr[:-1]):
+        uniq, merged = pay_arr, amt
+    else:
+        uniq, inv = np.unique(pay_arr, return_inverse=True)
+        merged = np.bincount(inv, weights=amt, minlength=len(uniq))
 
     steps = np.zeros(len(uniq))
     if len(uniq) > 1:
-        steps[1:] = dc.year_fraction(uniq[:-1], uniq[1:], *refs)
+        if np.array_equal(uniq, ends):
+            # Nothing rolled: payments k-1 -> k are exactly accrual period k.
+            steps[1:] = period_yf[1:]
+        else:
+            steps[1:] = dc.year_fraction(uniq[:-1], uniq[1:], *refs)
 
     return CompiledBond(
         id=ts.id,

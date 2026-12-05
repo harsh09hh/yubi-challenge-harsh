@@ -131,7 +131,8 @@ def reference_period_index(d, ref_start) -> np.ndarray:
     period, and a date outside the periods maps to the nearest one.
     """
     rs = np.atleast_1d(_d(ref_start))
-    return np.clip(np.searchsorted(rs, _d(d), side="right") - 1, 0, len(rs) - 1)
+    # minimum/maximum rather than np.clip: same result, far less call overhead (compile path)
+    return np.minimum(np.maximum(np.searchsorted(rs, _d(d), side="right") - 1, 0), len(rs) - 1)
 
 
 @register

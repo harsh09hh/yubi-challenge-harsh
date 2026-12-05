@@ -1,7 +1,9 @@
 """Business-day calendars and date-roll conventions.
 
 Calendars are only used when a term sheet is compiled (not on the pricing hot
-path), so plain ``datetime.date`` code is fine here.
+path). ``adjust`` is the plain, readable rule for one date; ``adjust_array``
+rolls a whole schedule at once with numpy's business-day functions and is
+checked against ``adjust`` in tests/test_schedule.py.
 """
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
+
+import numpy as np
 
 CALENDAR_DIR = Path(__file__).resolve().parents[3] / "data" / "calendars"
 
@@ -43,6 +47,25 @@ def adjust(d: date, convention: str, cal: Calendar) -> date:
         f = _step(cal, d, +1)
         return f if f.month == d.month else _step(cal, d, -1)
     raise ValueError(f"unknown roll convention {convention!r}; supported: {ROLL_CONVENTIONS}")
+
+
+_NUMPY_ROLL = {"Following": "following", "Preceding": "preceding", "ModifiedFollowing": "modifiedfollowing"}
+
+
+@lru_cache(maxsize=None)
+def _busdaycalendar(cal: Calendar) -> np.busdaycalendar:
+    holidays = np.array(sorted(cal.holidays), dtype="datetime64[D]")
+    return np.busdaycalendar(weekmask="1111100", holidays=holidays)
+
+
+def adjust_array(dates: np.ndarray, convention: str, cal: Calendar) -> np.ndarray:
+    """adjust() for a datetime64[D] array. numpy's "modifiedfollowing" is the same
+    rule: the next business day unless that changes the month, else the previous one."""
+    if convention == "Unadjusted":
+        return dates
+    if convention not in _NUMPY_ROLL:
+        raise ValueError(f"unknown roll convention {convention!r}; supported: {ROLL_CONVENTIONS}")
+    return np.busday_offset(dates, 0, roll=_NUMPY_ROLL[convention], busdaycal=_busdaycalendar(cal))
 
 
 @lru_cache(maxsize=None)

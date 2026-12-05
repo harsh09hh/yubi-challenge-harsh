@@ -1,12 +1,18 @@
 """Throughput / latency benchmark. Writes results/benchmarks.json.
 
-    uv run python bench/bench.py --bonds 20000 --ticks 30
+    uv run python bench/bench.py --sizes 1000,10000,20000,100000 --ticks 20
 
-Measures:
-  * compile cost per term sheet (paid once per bond, cached)
-  * scalar reference pricer latency per bond (p50 / p99)
-  * batch engine latency per market tick for the whole book, and bonds/second
-  * max |batch - scalar| on a sample, to show the speed-up costs no accuracy
+The 100,000-bond book needs about 1.6 GB of RAM (compiled bonds plus the
+flattened book), so the default Docker run stops at 20,000.
+
+For each book size:
+  * compile cost per term sheet (paid once per bond, then cached)
+  * BondBook construction (flattening the compiled bonds, once per book)
+  * cold tick: the first tick at a new settlement date, which also builds the
+    date's cached state (tradable bonds, future flows, discount times, accrued)
+  * warm tick: later ticks on the same date, where only yields change
+For the headline size (default 20,000 bonds) it also measures the scalar
+reference pricer and the largest |batch - scalar| difference on a sample.
 """
 
 import argparse
@@ -47,59 +53,80 @@ def pct(a, q):
     return float(np.percentile(a, q))
 
 
+def timed(f):
+    t = time.perf_counter()
+    out = f()
+    return out, time.perf_counter() - t
+
+
+def measure(n: int, ticks: int, rng: np.random.Generator, headline: bool, scalar_sample: int) -> dict:
+    sheets = random_book(n, rng)
+    compile_bond.cache_clear()  # time real compiles, not cache hits
+    bonds, compile_s = timed(lambda: [compile_bond(ts) for ts in sheets])
+    del sheets  # only the compiled bonds are needed from here on
+    book, build_s = timed(lambda: BondBook(bonds))
+    ys = rng.uniform(0.05, 0.10, n)
+
+    # cold: first tick at a new settlement date (median over 5 dates)
+    cold = [timed(lambda d=d: book.dirty_prices(SETTLE + timedelta(days=d), ys))[1] for d in (5, 4, 3, 2, 1)]
+    book.dirty_prices(SETTLE, ys)  # first tick of the measured date
+    warm = []
+    for _ in range(ticks):
+        y_tick = ys + rng.normal(0, 0.0005, n)
+        warm.append(timed(lambda: book.dirty_prices(SETTLE, y_tick))[1])
+    state = book._settlement(SETTLE)
+    row = {
+        "bonds": n, "cash_flows": int(len(book.pay)), "future_cash_flows": int(len(state.amt)),
+        "compile_s": round(compile_s, 3), "compile_per_bond_us": round(1e6 * compile_s / n, 1),
+        "book_build_s": round(build_s, 3),
+        "cold_tick_ms": round(1e3 * float(np.median(cold)), 3),
+        "warm_tick_ms": {"p50": round(1e3 * pct(warm, 50), 3), "p99": round(1e3 * pct(warm, 99), 3)},
+        "warm_ns_per_future_flow": round(1e9 * pct(warm, 50) / len(state.amt), 2),
+        "bonds_per_second": round(n / pct(warm, 50)),
+    }
+    if headline:
+        sample = bonds[:scalar_sample]
+        lat = [timed(lambda b=b, y=y: pricing.dirty_price(b, SETTLE, y))[1] for b, y in zip(sample, ys)]
+        batch = book.dirty_prices(SETTLE, ys)
+        row["scalar_lat"] = lat
+        row["max_abs_diff"] = max(abs(batch[i] - pricing.dirty_price(b, SETTLE, ys[i])) for i, b in enumerate(sample))
+    return row
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bonds", type=int, default=20_000)
+    ap.add_argument("--sizes", default="1000,10000,20000,100000",
+                    help="comma-separated book sizes")
+    ap.add_argument("--headline", type=int, default=20_000,
+                    help="size reported at the top level (must be one of --sizes)")
     ap.add_argument("--ticks", type=int, default=30)
     ap.add_argument("--scalar-sample", type=int, default=2_000)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
-    rng = np.random.default_rng(args.seed)
+    sizes = [int(x) for x in args.sizes.split(",")]
+    headline = args.headline if args.headline in sizes else sizes[0]
 
-    sheets = random_book(args.bonds, rng)
-    t = time.perf_counter()
-    bonds = [compile_bond(ts) for ts in sheets]
-    compile_s = time.perf_counter() - t
-    book = BondBook(bonds)
-    flows = len(book.pay)
-
-    # scalar reference
-    lat = []
-    sample = bonds[: args.scalar_sample]
-    ys = rng.uniform(0.05, 0.10, len(bonds))
-    for b, y in zip(sample, ys):
-        t = time.perf_counter()
-        pricing.dirty_price(b, SETTLE, y)
-        lat.append(time.perf_counter() - t)
-
-    # batch: each tick = new yields for every bond
-    book.dirty_prices(SETTLE, ys)  # warm-up
-    tick = []
-    for _ in range(args.ticks):
-        y_tick = ys + rng.normal(0, 0.0005, len(bonds))
-        t = time.perf_counter()
-        book.dirty_prices(SETTLE, y_tick)
-        tick.append(time.perf_counter() - t)
-
-    batch = book.dirty_prices(SETTLE, ys)
-    max_diff = max(abs(batch[i] - pricing.dirty_price(b, SETTLE, ys[i])) for i, b in enumerate(sample))
-
+    rows = [measure(n, args.ticks, np.random.default_rng([args.seed, n]), n == headline, args.scalar_sample)
+            for n in sizes]
+    h = next(r for r in rows if r["bonds"] == headline)
+    lat, max_diff = h.pop("scalar_lat"), h.pop("max_abs_diff")
     scalar_per_bond = float(np.mean(lat))
-    batch_per_bond = float(np.median(tick)) / len(bonds)
     out = {
         "environment": {
             "python": platform.python_version(), "numpy": np.__version__,
             "machine": platform.machine(), "cpus": os.cpu_count(), "platform": platform.platform(),
             "threads": "single process, single thread",
         },
-        "workload": {"bonds": len(bonds), "cash_flows": int(flows), "ticks": args.ticks, "seed": args.seed,
-                     "settlement": SETTLE.isoformat()},
-        "compile": {"total_s": round(compile_s, 3), "per_bond_us": round(1e6 * compile_s / len(bonds), 1)},
+        "workload": {"bonds": headline, "cash_flows": h["cash_flows"], "future_cash_flows": h["future_cash_flows"],
+                     "ticks": args.ticks, "seed": args.seed, "settlement": SETTLE.isoformat()},
+        "compile": {"total_s": h["compile_s"], "per_bond_us": h["compile_per_bond_us"]},
         "scalar_reference_per_bond_us": {"p50": round(1e6 * pct(lat, 50), 2), "p99": round(1e6 * pct(lat, 99), 2)},
-        "batch_per_tick_ms": {"p50": round(1e3 * pct(tick, 50), 3), "p99": round(1e3 * pct(tick, 99), 3)},
-        "batch_bonds_per_second": round(len(bonds) / pct(tick, 50)),
-        "speedup_vs_scalar": round(scalar_per_bond / batch_per_bond, 1),
+        "batch_per_tick_ms": h["warm_tick_ms"],
+        "batch_cold_tick_ms": h["cold_tick_ms"],
+        "batch_bonds_per_second": h["bonds_per_second"],
+        "speedup_vs_scalar": round(scalar_per_bond / (h["warm_tick_ms"]["p50"] / 1e3 / headline), 1),
         "max_abs_diff_batch_vs_scalar": float(max_diff),
+        "scaling": rows,
     }
     (ROOT / "results").mkdir(exist_ok=True)
     (ROOT / "results" / "benchmarks.json").write_text(json.dumps(out, indent=2) + "\n")

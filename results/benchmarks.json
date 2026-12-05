@@ -1,32 +1,96 @@
 {
   "environment": {
-    "python": "3.12.16",
+    "python": "3.12.10",
     "numpy": "2.5.5",
-    "machine": "x86_64",
+    "machine": "AMD64",
     "cpus": 8,
-    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "platform": "Windows-11-10.0.26300-SP0",
     "threads": "single process, single thread"
   },
   "workload": {
     "bonds": 20000,
-    "cash_flows": 1067630,
-    "ticks": 20,
+    "cash_flows": 1058144,
+    "future_cash_flows": 708851,
+    "ticks": 30,
     "seed": 42,
     "settlement": "2026-12-07"
   },
   "compile": {
-    "total_s": 11.488,
-    "per_bond_us": 574.4
+    "total_s": 3.798,
+    "per_bond_us": 189.9
   },
   "scalar_reference_per_bond_us": {
-    "p50": 88.11,
-    "p99": 301.54
+    "p50": 96.5,
+    "p99": 365.68
   },
   "batch_per_tick_ms": {
-    "p50": 74.55,
-    "p99": 96.413
+    "p50": 11.785,
+    "p99": 14.682
   },
-  "batch_bonds_per_second": 268277,
-  "speedup_vs_scalar": 26.2,
-  "max_abs_diff_batch_vs_scalar": 9.947598300641403e-14
+  "batch_cold_tick_ms": 59.996,
+  "batch_bonds_per_second": 1697073,
+  "speedup_vs_scalar": 177.6,
+  "max_abs_diff_batch_vs_scalar": 5.684341886080802e-14,
+  "scaling": [
+    {
+      "bonds": 1000,
+      "cash_flows": 50929,
+      "future_cash_flows": 33576,
+      "compile_s": 0.169,
+      "compile_per_bond_us": 169.3,
+      "book_build_s": 0.009,
+      "cold_tick_ms": 2.446,
+      "warm_tick_ms": {
+        "p50": 0.451,
+        "p99": 0.823
+      },
+      "warm_ns_per_future_flow": 13.44,
+      "bonds_per_second": 2215576
+    },
+    {
+      "bonds": 10000,
+      "cash_flows": 524523,
+      "future_cash_flows": 352659,
+      "compile_s": 1.78,
+      "compile_per_bond_us": 178.0,
+      "book_build_s": 0.115,
+      "cold_tick_ms": 38.615,
+      "warm_tick_ms": {
+        "p50": 6.364,
+        "p99": 9.14
+      },
+      "warm_ns_per_future_flow": 18.05,
+      "bonds_per_second": 1571215
+    },
+    {
+      "bonds": 20000,
+      "cash_flows": 1058144,
+      "future_cash_flows": 708851,
+      "compile_s": 3.798,
+      "compile_per_bond_us": 189.9,
+      "book_build_s": 0.269,
+      "cold_tick_ms": 59.996,
+      "warm_tick_ms": {
+        "p50": 11.785,
+        "p99": 14.682
+      },
+      "warm_ns_per_future_flow": 16.63,
+      "bonds_per_second": 1697073
+    },
+    {
+      "bonds": 100000,
+      "cash_flows": 5294229,
+      "future_cash_flows": 3546809,
+      "compile_s": 18.746,
+      "compile_per_bond_us": 187.5,
+      "book_build_s": 1.429,
+      "cold_tick_ms": 369.185,
+      "warm_tick_ms": {
+        "p50": 71.272,
+        "p99": 90.461
+      },
+      "warm_ns_per_future_flow": 20.09,
+      "bonds_per_second": 1403080
+    }
+  ]
 }

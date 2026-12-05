@@ -1,32 +1,66 @@
 """Vectorised batch engine: price a whole book of bonds in one pass.
 
 All compiled bonds are flattened into contiguous arrays (cash flows of bond b
-live in [offsets[b], offsets[b+1])). Pricing a market tick is then:
+live in [offsets[b], offsets[b+1])). Work is split by what it depends on:
 
-  1. count flows already paid per bond        (np.add.reduceat)
-  2. time to next payment per bond, per day-count group
-  3. discount every flow at once               (array power)
-  4. sum flows back per bond                   (np.bincount)
+  Settlement date only (built on the first tick of a date, then cached):
+    1. which bonds are tradable, and the flows each has left   (np.add.reduceat)
+    2. time to next payment per bond, per day-count group
+    3. the future flows of tradable bonds, compacted into one array, with
+       their discount times t; accrued interest
+  Every tick (only yields change within a day):
+    4. one rate per bond, r = -f * log(1 + y/f)
+    5. discount every future flow at once: amount * exp(r * t)
+    6. sum flows back per bond                                 (np.add.reduceat)
+
+exp(r * t) equals the scalar pricer's (1 + y/f) ** (-f * t) mathematically; it
+takes the log of the same rounded base, so the two agree to ~1e-15 relative,
+and costs one log per bond plus one exp per flow instead of a power per flow.
+(log1p(y/f) would be closer to exact arithmetic but drift from the oracle by
+up to f*t ulps.)
 
 No Python loop runs per bond or per cash flow; the only loop is over day-count
-groups (a handful). ACT/ACT ICMA and ACT/ACT SEBI also need each date's
-reference period: settlement's is the one holding the current accrual
-period, the next payment's is precomputed at compile time, so even those
-groups need no per-bond search. Results must match pricing.py (the scalar oracle) to 1e-12;
-tests/test_book.py enforces that.
+groups (a handful), and only when the settlement date changes. ACT/ACT ICMA and
+ACT/ACT SEBI also need each date's reference period: settlement's is the one
+holding the current accrual period, the next payment's is precomputed at
+compile time, so even those groups need no per-bond search. Results must match
+pricing.py (the scalar oracle); tests/test_book.py enforces that.
 
 Bonds that are not tradable at the settlement date (not yet issued, or fully
 repaid) get NaN instead of raising, so one bad bond never blocks a batch.
+The cache holds one settlement date; a book is immutable, so it never goes
+stale. Concurrent use from threads is safe (worst case, a state is built twice).
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
 from .compile import CompiledBond
 from .conventions import daycount
+
+
+def _frozen(a: np.ndarray) -> np.ndarray:
+    a.setflags(write=False)
+    return a
+
+
+@dataclass(frozen=True)
+class _Settlement:
+    """Everything a tick needs that depends only on the settlement date."""
+
+    date: np.datetime64
+    bonds: np.ndarray  # indices of tradable bonds
+    seg: np.ndarray  # where each tradable bond's flows start in amt / t (each has >= 1)
+    owner: np.ndarray  # position in `bonds` of each flow in amt / t
+    freq: np.ndarray  # coupon frequency per tradable bond
+    face: np.ndarray  # original face per tradable bond
+    amt: np.ndarray  # future cash flows of tradable bonds, bond by bond
+    t: np.ndarray  # their discount times in years
+    accrued: np.ndarray  # % of original face per bond, NaN if not tradable
 
 
 class BondBook:
@@ -39,7 +73,6 @@ class BondBook:
 
         counts = np.array([len(b.pay_dates) for b in bonds])
         self.offsets = np.concatenate([[0], np.cumsum(counts)])
-        self.owner = np.repeat(np.arange(n), counts)
         self.pay = np.concatenate([b.pay_dates for b in bonds])
         self.amt = np.concatenate([b.amounts for b in bonds])
         self.cum = np.concatenate([b.cum_yf for b in bonds])
@@ -57,7 +90,8 @@ class BondBook:
         self.ref_end = np.concatenate([b.ref_end for b in bonds])
         acc_owner = np.repeat(np.arange(n), acc_counts)
         self.acc_ref = ref_offsets[acc_owner] + np.concatenate([b.acc_ref_index for b in bonds])
-        self.pay_ref = ref_offsets[self.owner] + np.concatenate([b.pay_ref_index for b in bonds])
+        owner = np.repeat(np.arange(n), counts)  # bond of each flow (construction only)
+        self.pay_ref = ref_offsets[owner] + np.concatenate([b.pay_ref_index for b in bonds])
         self.ref_freq = np.array([b.ref_frequency for b in bonds], dtype=float)
 
         # outstanding fraction of original face in each accrual period (1.0 for bullets)
@@ -75,6 +109,7 @@ class BondBook:
         for i, b in enumerate(bonds):
             groups.setdefault(b.day_count, []).append(i)
         self.dc_groups = {k: (daycount.get(k), np.array(v)) for k, v in groups.items()}
+        self._cached: _Settlement | None = None
 
     def _current_period(self, s: np.datetime64, ok: np.ndarray) -> np.ndarray:
         """Global index of the accrual period containing s, per bond."""
@@ -92,55 +127,77 @@ class BondBook:
         s = np.datetime64(settle, "D")
         return (s >= self.issue) & (s < self.maturity)
 
-    def dirty_prices(self, settle, yields) -> np.ndarray:
+    def _settlement(self, settle) -> _Settlement:
         s = np.datetime64(settle, "D")
-        y = np.broadcast_to(np.asarray(yields, dtype=float), (self.n,))
-        ok = self.tradable(s) & (1 + y / self.freq > 0)
+        cached = self._cached
+        if cached is not None and cached.date == s:
+            return cached
+        state = self._build_settlement(s)
+        self._cached = state
+        return state
 
+    def _build_settlement(self, s: np.datetime64) -> _Settlement:
+        ok = self.tradable(s)
         paid = np.add.reduceat((self.pay <= s).astype(np.int64), self.offsets[:-1])
         first = self.offsets[:-1] + paid
         first_safe = np.where(ok, first, self.offsets[:-1])
 
         # time to next payment = (period start -> next pay) - (period start -> settle);
         # see pricing.first_period_time for why this is not simply yf(settle, next pay).
+        # The second term is also the accrued year fraction.
+        # yf(start, s), not -yf(s, start): 30/360 variants are not antisymmetric.
         k = self._current_period(s, ok)
         start = self.acc_start[k]
         next_pay = self.pay[first_safe]
         t0 = np.empty(self.n)
+        acc_yf = np.empty(self.n)
         for dc, idx in self.dc_groups.values():
             if dc.needs_reference_periods:
                 # s and the period start lie in the reference period holding
                 # accrual period k; the next payment's was located at compile time.
                 ki, ri = self.acc_ref[k[idx]], self.pay_ref[first_safe[idx]]
-                t0[idx] = (self._by_reference(idx, start[idx], ki, next_pay[idx], ri)
-                           - self._by_reference(idx, start[idx], ki, s, ki))
+                acc_yf[idx] = self._by_reference(idx, start[idx], ki, s, ki)
+                t0[idx] = self._by_reference(idx, start[idx], ki, next_pay[idx], ri) - acc_yf[idx]
             else:
-                t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - dc.year_fraction(start[idx], s)
-        own = self.owner
-        t = t0[own] + (self.cum - self.cum[first_safe][own])
-        future = np.arange(len(self.pay)) >= first[own]
-        f = self.freq[own]
-        base = np.where(ok[own], 1 + y[own] / f, 1.0)
-        pv = np.where(future, self.amt * base ** (-f * t), 0.0)
+                acc_yf[idx] = dc.year_fraction(start[idx], s)
+                t0[idx] = dc.year_fraction(start[idx], next_pay[idx]) - acc_yf[idx]
+        acc = np.where(s > start, self.rate * acc_yf * 100.0 * self.acc_factor[k], 0.0)  # % of original face
 
-        dirty = np.bincount(own, weights=pv, minlength=self.n) * 100.0 / self.face
-        return np.where(ok, dirty, np.nan)
+        # Compact: keep only the future flows of tradable bonds, bond by bond.
+        bonds = np.flatnonzero(ok)
+        fb = first[bonds]
+        counts = self.offsets[bonds + 1] - fb
+        seg = np.zeros(len(bonds), dtype=np.int64)
+        np.cumsum(counts[:-1], out=seg[1:])
+        rep = np.repeat(np.arange(len(bonds)), counts)  # position in `bonds` of each kept flow
+        flow = np.arange(int(counts.sum())) + (fb - seg)[rep]  # global flow index
+        t = t0[bonds][rep] + (self.cum[flow] - self.cum[fb][rep])
+        return _Settlement(
+            date=s, bonds=_frozen(bonds), seg=_frozen(seg), owner=_frozen(rep),
+            freq=_frozen(self.freq[bonds]), face=_frozen(self.face[bonds]),
+            amt=_frozen(self.amt[flow]), t=_frozen(t), accrued=_frozen(np.where(ok, acc, np.nan)),
+        )
+
+    def dirty_prices(self, settle, yields) -> np.ndarray:
+        st = self._settlement(settle)
+        y = np.broadcast_to(np.asarray(yields, dtype=float), (self.n,))
+        out = np.full(self.n, np.nan)
+        if len(st.bonds) == 0:
+            return out
+        base = 1 + y[st.bonds] / st.freq
+        good = base > 0
+        rate = -st.freq * np.log(np.where(good, base, 1.0))  # one log per bond
+        # pv = amt * exp(rate * t), in place in one per-flow buffer
+        pv = rate[st.owner]
+        pv *= st.t
+        np.exp(pv, out=pv)  # one exp per flow
+        pv *= st.amt
+        dirty = np.add.reduceat(pv, st.seg) * 100.0 / st.face
+        out[st.bonds] = np.where(good, dirty, np.nan)
+        return out
 
     def accrued(self, settle) -> np.ndarray:
-        s = np.datetime64(settle, "D")
-        ok = self.tradable(s)
-        k = self._current_period(s, ok)
-        start = self.acc_start[k]
-        # yf(start, s), not -yf(s, start): 30/360 variants are not antisymmetric.
-        yf = np.empty(self.n)
-        for dc, idx in self.dc_groups.values():
-            if dc.needs_reference_periods:
-                ki = self.acc_ref[k[idx]]
-                yf[idx] = self._by_reference(idx, start[idx], ki, s, ki)
-            else:
-                yf[idx] = dc.year_fraction(start[idx], s)
-        acc = np.where(s > start, self.rate * yf * 100.0 * self.acc_factor[k], 0.0)  # % of original face
-        return np.where(ok, acc, np.nan)
+        return self._settlement(settle).accrued.copy()
 
     def clean_prices(self, settle, yields) -> np.ndarray:
         return self.dirty_prices(settle, yields) - self.accrued(settle)

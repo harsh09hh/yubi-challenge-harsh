@@ -10,7 +10,8 @@ make run
 ```
 
 Builds the Docker image, prices the sample book, runs the full invariant test suite and a
-20,000-bond benchmark. Finishes in well under 3 minutes. Outputs land in `./results/`.
+benchmark on books of 1,000, 10,000 and 20,000 bonds. Finishes in well under 3 minutes.
+Outputs land in `./results/`.
 
 The sample book (`data/sample/`) has nine bonds covering all six day counts and both market
 presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose redemption falls on
@@ -112,7 +113,7 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of original face
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
 | Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
 | No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds plus 10,000 random amortising bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
-| Benchmarks | `make bench` → `results/benchmarks.json` |
+| Benchmarks | `make bench` → `results/benchmarks.json` (1k / 10k / 20k / 100k bonds: compile, cold and warm tick) |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 
 ## Architecture
@@ -126,7 +127,10 @@ market tick ──────────────────────�
 
 * `compile.py` — the core idea: a bond's cash flows depend only on its term sheet, so they
   are built once. Repricing a market tick is pure array arithmetic.
-* `book.py` — batch engine: whole book priced with `reduceat` / `bincount`, no per-bond loop.
+* `book.py` — batch engine: whole book priced with `reduceat`, no per-bond loop. Everything
+  that depends only on the settlement date (tradable bonds, future flows, discount times,
+  accrued) is built on the first tick of a date and cached; later ticks only change yields, so
+  a tick is one log per bond, one `exp` per future flow and a segmented sum.
 * `pricing.py` — scalar reference pricer; the oracle the batch engine is tested against.
 * `solver.py` — yield from price: Newton, with a guaranteed Brent fallback.
 * `conventions/` — day counts and calendars as a registry: a new convention is one class.
@@ -135,8 +139,8 @@ market tick ──────────────────────�
 
 ```bash
 make test      # unit + property + QuantLib parity tests
-make bench     # benchmark → results/benchmarks.json
-make parity    # 50k random bonds vs QuantLib → results/parity.json
+make bench     # benchmark at 1k/10k/20k/100k bonds → results/benchmarks.json (100k needs ~1.6 GB RAM)
+make parity    # 50k random + 10k amortising bonds vs QuantLib → results/parity.json
 make verify    # repo structure + SUBMISSION.md template / word-count check
 make local     # everything without Docker (needs uv)
 ```
