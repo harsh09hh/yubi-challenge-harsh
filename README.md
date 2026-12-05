@@ -14,6 +14,12 @@ Builds the Docker image, prices the sample book, runs the full invariant test su
 benchmark on books of 1,000, 10,000 and 20,000 bonds. Finishes in well under 3 minutes.
 Outputs land in `./results/`.
 
+To read the results, open `results/report.html` in a browser. It is one static file: every
+priced quote with its risk numbers, the error records, key-rate durations, the comparison
+against QuantLib and the benchmark, in tables you can sort by clicking a header. It needs no
+server and loads nothing from the network. `bondengine report` (or `make report`) rebuilds it
+from whatever JSON is in `results/`.
+
 The sample book (`data/sample/`) has ten bonds covering all six day counts and both market
 presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose redemption falls on
 a holiday, one trading ex-coupon on the settlement date (past its record date), an amortising
@@ -176,6 +182,13 @@ every OS (the hash printed after a run is of this file). With a curve, each pric
 also has `z_spread` (decimal) and `key_rate_durations` (a list of `{"tenor_years", "duration"}`,
 durations in years).
 
+**Report**: `bondengine report --results results` reads `prices.json` and, if present,
+`benchmarks.json` and `parity.json`, and writes `report.html` beside them. It shows only what
+is in those files, with no timestamp, so the same results give the same bytes, and it escapes
+every string taken from the input. A missing or unreadable `prices.json` stops it with exit
+code 2; a missing benchmark or parity file is noted on the page. `tests/test_report.py` checks
+that every number on the page equals its record at the decimals shown.
+
 **Bad input**
 * A whole file that cannot be used stops the run with exit code 2 and a one-line message,
   before anything is priced or written. That covers a file that is missing, not UTF-8 or not
@@ -200,6 +213,7 @@ durations in years).
 | Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_cli_paths.py`, `tests/test_curve.py`, `tests/test_edge_cases.py`, `tests/test_record_date.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
 | No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds, 10,000 random amortising bonds, 10,000 bonds on random zero curves (price and z-spread) and 10,000 bonds with record dates, about half settled ex-coupon, vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`, and principal past its record date, above) |
 | Benchmarks | `make bench` → `results/benchmarks.json` (1k / 10k / 20k / 100k bonds: compile, cold and warm tick) |
+| Readable results | `results/report.html`, written by `make run` (`bondengine report`) |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 
 ## Architecture
@@ -220,6 +234,7 @@ market tick ──────────────────────�
   a tick is one log per bond, one `exp` per future flow and a segmented sum.
 * `cli.py` — input validation, then yield quotes through `book.py` in one batch and price
   quotes through `solver.py` + `pricing.py`.
+* `report.py` — the static HTML page of the results (`results/report.html`).
 * `pricing.py` — scalar reference pricer; the oracle the batch engine is tested against.
 * `curve.py` — pricing off a zero curve, and key-rate durations by bump and reprice.
 * `solver.py` — yield and z-spread from price: Newton, with a guaranteed Brent fallback.
@@ -231,6 +246,7 @@ market tick ──────────────────────�
 make test      # unit + property + QuantLib parity tests
 make bench     # benchmark at 1k/10k/20k/100k bonds → results/benchmarks.json (100k needs ~1.6 GB RAM)
 make parity    # 50k random + 10k amortising + 10k zero-curve + 10k record-date bonds vs QuantLib → results/parity.json
+make report    # results/*.json → results/report.html (open it in a browser)
 make verify    # repo structure + SUBMISSION.md template / word-count check
 make local     # everything without Docker (needs uv)
 ```
