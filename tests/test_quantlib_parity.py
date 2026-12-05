@@ -7,13 +7,15 @@ runs the same comparison at 50k bonds and records the max error.
 
 import pytest
 from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 
-from bondengine import pricing
+from bondengine import curve as zc
+from bondengine import pricing, solver
 from bondengine.compile import compile_bond
-from conftest import bond_and_settle, yields
+from conftest import bond_and_settle, curve_nodes, spreads, yields, zero_curve
 
 ql = pytest.importorskip("QuantLib")
-from parity_ql import known_difference, ql_prices  # noqa: E402
+from parity_ql import known_difference, ql_curve_dirty_price, ql_prices, ql_z_spread, ql_zero_curve  # noqa: E402
 
 pytestmark = pytest.mark.parity
 
@@ -53,3 +55,17 @@ def test_reference_period_day_counts_match_quantlib(bs, y):
     q_dirty, q_acc = ql_prices(ts, s, y)
     assert pricing.accrued(b, s) == pytest.approx(q_acc, abs=1e-10)
     assert pricing.dirty_price(b, s, y) == pytest.approx(q_dirty, abs=1e-9)
+
+
+@settings(max_examples=500, deadline=None)
+@given(st.one_of(bond_and_settle(), bond_and_settle(amortizing=True)), curve_nodes(), spreads)
+def test_curve_prices_and_z_spreads_match_quantlib(bs, nodes, z):
+    """QuantLib ZeroCurve (linear in continuous zero rates, Actual365Fixed) priced with
+    DiscountingBondEngine, and BondFunctions.zSpread for the spread."""
+    ts, s = bs
+    assume(known_difference(ts) is None)
+    b = compile_bond(ts)
+    c, q = zero_curve(*nodes), ql_zero_curve(s, *nodes, until=ts.maturity_date)
+    assert zc.dirty_price(b, c, s) == pytest.approx(ql_curve_dirty_price(ts, s, q), abs=1e-9)
+    target = zc.dirty_price(b, c, s, z)
+    assert solver.z_spread_from_dirty(b, c, s, target) == pytest.approx(ql_z_spread(ts, s, q, target), abs=1e-9)

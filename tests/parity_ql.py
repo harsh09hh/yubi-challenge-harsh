@@ -81,6 +81,46 @@ def ql_prices(ts: TermSheet, settle: date, y: float) -> tuple[float, float]:
     return (clean + acc) * scale, acc * scale
 
 
+def ql_zero_curve(settle: date, node_days: list[int], rates: list[float], until: date) -> ql.ZeroCurve:
+    """bondengine curve with tenors_years = node_days / 365, rebuilt in QuantLib.
+
+    Node dates are whole days after settlement, so QuantLib's Actual365Fixed
+    node times are the same doubles as our tenors. QuantLib's ZeroCurve starts
+    at its reference date and extrapolates flat forwards past its last node;
+    bondengine's curve is flat in the zero rate outside its tenors. Pinning the
+    first rate at settlement and the last rate one day past both the last node
+    and `until` (the bond's last payment) makes the two curves the same function
+    wherever the bond has a cash flow.
+    """
+    s = _d(settle)
+    far = max(s + node_days[-1], _d(until)) + 1
+    dates = [s] + [s + n for n in node_days] + [far]
+    zeros = [rates[0]] + list(rates) + [rates[-1]]
+    return ql.ZeroCurve(dates, zeros, ql.Actual365Fixed(), ql.NullCalendar(), ql.Linear(), ql.Continuous, ql.Annual)
+
+
+def ql_curve_dirty_price(ts: TermSheet, settle: date, curve: ql.ZeroCurve) -> float:
+    """Dirty price per 100 of ORIGINAL face from DiscountingBondEngine on the curve."""
+    settings = ql.Settings.instance()
+    saved = settings.evaluationDate
+    settings.evaluationDate = _d(settle)  # the bond settles T+0 from it
+    try:
+        bond, _ = ql_bond(ts)
+        bond.setPricingEngine(ql.DiscountingBondEngine(ql.YieldTermStructureHandle(curve)))
+        return bond.dirtyPrice() * bond.notional(_d(settle)) / 100.0
+    finally:
+        settings.evaluationDate = saved
+
+
+def ql_z_spread(ts: TermSheet, settle: date, curve: ql.ZeroCurve, dirty: float) -> float:
+    """QuantLib's z-spread (continuous, added to the zero rate) for a dirty price per
+    100 of ORIGINAL face."""
+    bond, _ = ql_bond(ts)
+    s = _d(settle)
+    price = ql.BondPrice(dirty * 100.0 / bond.notional(s), ql.BondPrice.Dirty)
+    return ql.BondFunctions.zSpread(bond, price, curve, ql.Actual365Fixed(), ql.Continuous, ql.Annual, s, 1e-14, 200)
+
+
 def known_difference(ts: TermSheet) -> str | None:
     """Why QuantLib 1.44 legitimately prices this bond differently, or None.
 

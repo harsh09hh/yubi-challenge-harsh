@@ -1,7 +1,8 @@
 # Bond Pricing Engine — Yubi Engineering Campus Challenge, Problem 1
 
 Deterministic, high-throughput fixed-rate bond pricer: term sheets + market quotes in,
-clean/dirty price, accrued interest, yield, duration, convexity and DV01 out.
+clean/dirty price, accrued interest, yield, duration, convexity and DV01 out; with a zero
+curve, also each bond's z-spread over it and its key-rate durations.
 
 ## Run it (one command)
 
@@ -18,6 +19,8 @@ presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose red
 a holiday, an amortising NCD repaying a quarter of its face each year, and an ACT/ACT ICMA
 front stub. Two quotes are deliberately bad (an invalid term sheet,
 an unknown id) to show that a bad record produces an error entry and never stops the batch.
+The sample market also carries a zero curve. Its rates are illustrative, not a published
+curve; they exist to show the z-spread and key-rate duration output.
 
 Without `make`: `docker build -t yubi-bond-engine . && docker run --rm -v "$PWD/results:/app/results" yubi-bond-engine`
 
@@ -102,8 +105,35 @@ given explicitly always win):
 ```
 Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of original face).
 
+**Zero curve (optional)**: add a `curve` to `market.json`:
+```json
+"curve": {"tenors_years": [0.5, 1, 2, 5, 10, 30],
+          "zero_rates": [0.056, 0.0575, 0.0595, 0.063, 0.0655, 0.068],
+          "compounding": "continuous"}
+```
+* Zero rates are continuously compounded decimals (only `continuous` is accepted, so a
+  curve quoted another way cannot be misread). Tenors are years from settlement, at least
+  0 and strictly increasing. Between tenors the zero rate is linear in time; before the
+  first tenor and after the last it stays flat.
+* A cash flow paid on date d is discounted by `exp(-(z(t) + s) * t)` with
+  `t = (d - settlement) / 365` (ACT/365F), whatever the bond's own day count. The curve is
+  market data with its own time axis; the bond's day count still sets coupon amounts and
+  accrued interest. d is the actual payment date, after any holiday roll.
+* `z_spread` is the s, one constant added to every zero rate, that makes the curve
+  reproduce the bond's market dirty price (Newton, then Brent, as for yields).
+* `key_rate_durations`: at each key tenor (0.5, 1, 2, 3, 5, 7, 10, 15, 30y) bump the zero
+  curve by 1bp, falling linearly to zero at the neighbouring keys (the 0.5y bump stays
+  1bp below 0.5y and the 30y bump above 30y), reprice up and down at the bond's z-spread,
+  and report `(P(-1bp) - P(+1bp)) / (2 * P * 1bp)`. The nine bumps add up to a parallel
+  1bp shift, so the key-rate durations add up to the effective duration
+  (`tests/test_curve.py` checks this, and the exact derivative, on random bonds).
+* An invalid curve stops the run (exit code 2) before anything is priced, since every
+  z-spread would depend on it.
+
 **Output**: `results/prices.json`, one record per quote. An invalid bond or quote yields an
-`error` record and never aborts the batch.
+`error` record and never aborts the batch. With a curve, each priced record also has
+`z_spread` (decimal) and `key_rate_durations` (a list of `{"tenor_years", "duration"}`,
+durations in years).
 
 ## Compliance with the challenge mandates
 
@@ -111,8 +141,8 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of original face
 |---|---|
 | One-command execution < 3 min | `make run` (Dockerfile `CMD`) |
 | Strict dependency pinning | `uv.lock` (hash-locked), exact versions in `pyproject.toml`, pinned `uv` image |
-| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
-| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds plus 10,000 random amortising bonds vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
+| Invariant verification | `tests/test_invariants.py`, `tests/test_book.py`, `tests/test_curve.py`, `tests/test_quantlib_parity.py` → `results/junit.xml` |
+| No hardcoding / out-of-sample | Property-based tests on random bonds; `make parity` checks 50,000 random bonds, 10,000 random amortising bonds and 10,000 bonds on random zero curves (price and z-spread) vs QuantLib → `results/parity.json` (two documented ACT/ACT ICMA/SEBI stub conventions where QuantLib differs are counted there and pinned in `tests/test_icma.py`) |
 | Benchmarks | `make bench` → `results/benchmarks.json` (1k / 10k / 20k / 100k bonds: compile, cold and warm tick) |
 | Frozen commit | CI on every push (`.github/workflows/ci.yml`); `make verify-strict` before freezing |
 
@@ -132,7 +162,8 @@ market tick ──────────────────────�
   accrued) is built on the first tick of a date and cached; later ticks only change yields, so
   a tick is one log per bond, one `exp` per future flow and a segmented sum.
 * `pricing.py` — scalar reference pricer; the oracle the batch engine is tested against.
-* `solver.py` — yield from price: Newton, with a guaranteed Brent fallback.
+* `curve.py` — pricing off a zero curve, and key-rate durations by bump and reprice.
+* `solver.py` — yield and z-spread from price: Newton, with a guaranteed Brent fallback.
 * `conventions/` — day counts and calendars as a registry: a new convention is one class.
 
 ## Other commands
@@ -140,7 +171,7 @@ market tick ──────────────────────�
 ```bash
 make test      # unit + property + QuantLib parity tests
 make bench     # benchmark at 1k/10k/20k/100k bonds → results/benchmarks.json (100k needs ~1.6 GB RAM)
-make parity    # 50k random + 10k amortising bonds vs QuantLib → results/parity.json
+make parity    # 50k random + 10k amortising + 10k zero-curve bonds vs QuantLib → results/parity.json
 make verify    # repo structure + SUBMISSION.md template / word-count check
 make local     # everything without Docker (needs uv)
 ```

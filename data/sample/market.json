@@ -1,5 +1,10 @@
 {
   "settlement_date": "2026-12-07",
+  "curve": {
+    "tenors_years": [0.25, 0.5, 1, 2, 3, 5, 7, 10, 15, 30],
+    "zero_rates": [0.0550, 0.0560, 0.0575, 0.0595, 0.0610, 0.0630, 0.0645, 0.0655, 0.0668, 0.0680],
+    "compounding": "continuous"
+  },
   "quotes": [
     {"id": "GSEC-718-2033", "type": "yield", "value": 0.0662},
     {"id": "NCD-AAA-905-2029", "type": "clean_price", "value": 101.25},

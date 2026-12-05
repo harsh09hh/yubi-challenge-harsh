@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from bondengine import cli, pricing
+from bondengine import curve as zc
 from bondengine.book import BondBook
 from bondengine.compile import compile_bond
 from bondengine.termsheet import TermSheet
@@ -49,6 +50,24 @@ def test_quotes_are_reproduced(records):
             continue
         key = {"yield": "yield", "clean_price": "clean_price", "dirty_price": "dirty_price"}[q["type"]]
         assert r[key] == pytest.approx(q["value"], abs=1e-9), r["id"]
+
+
+def test_curve_outputs_reprice_the_market(records):
+    """The sample market has a zero curve: every priced bond carries a z-spread that
+    reprices its dirty price off the curve, and one key-rate duration per key tenor."""
+    market = json.loads((SAMPLE / "market.json").read_text())
+    curve = zc.ZeroCurve.model_validate(market["curve"])
+    settle = date.fromisoformat(market["settlement_date"])
+    sheets = _sheets()
+    for r in records.values():
+        if "error" in r:
+            continue
+        b = compile_bond(sheets[r["id"]])
+        assert zc.dirty_price(b, curve, settle, r["z_spread"]) == pytest.approx(r["dirty_price"], abs=1e-9)
+        krd = r["key_rate_durations"]
+        assert [k["tenor_years"] for k in krd] == zc.KEY_TENORS.tolist()
+        assert sum(k["duration"] for k in krd) == pytest.approx(
+            zc.effective_duration(b, curve, settle, r["z_spread"]), rel=1e-5)
 
 
 def test_sample_covers_the_indian_and_icma_conventions():

@@ -4,10 +4,13 @@
 
 BONDS.json  : list of term sheets (see termsheet.py / data/sample/bonds.json)
 MARKET.json : {"settlement_date": "YYYY-MM-DD",
-               "quotes": [{"id": ..., "type": "yield" | "clean_price" | "dirty_price", "value": ...}]}
+               "quotes": [{"id": ..., "type": "yield" | "clean_price" | "dirty_price", "value": ...}],
+               "curve": {...}}   # optional zero curve, see curve.py
 
 Writes OUT/prices.json (one record per quote) and prints a summary table.
 A bad bond or quote produces an error record; it never aborts the batch.
+With a curve, each record also carries the bond's z-spread over it and its
+key-rate durations; an invalid curve stops the run before anything is priced.
 """
 
 from __future__ import annotations
@@ -22,12 +25,13 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from . import curve as zc
 from . import pricing, solver
 from .compile import compile_bond
 from .termsheet import TermSheet
 
 
-def price_quote(ts: TermSheet, settle: date, qtype: str, value: float) -> dict:
+def price_quote(ts: TermSheet, settle: date, qtype: str, value: float, curve: zc.ZeroCurve | None = None) -> dict:
     bond = compile_bond(ts)
     if qtype == "yield":
         y = value
@@ -39,7 +43,7 @@ def price_quote(ts: TermSheet, settle: date, qtype: str, value: float) -> dict:
         raise ValueError(f"unknown quote type {qtype!r}")
     r = pricing.risk(bond, settle, y)
     acc = pricing.accrued(bond, settle)
-    return {
+    rec = {
         "yield": y,
         "dirty_price": r.dirty,
         "accrued": acc,
@@ -49,6 +53,14 @@ def price_quote(ts: TermSheet, settle: date, qtype: str, value: float) -> dict:
         "convexity": r.convexity,
         "dv01": r.dv01,
     }
+    if curve is not None:
+        z = solver.z_spread_from_dirty(bond, curve, settle, r.dirty)
+        krd = zc.key_rate_durations(bond, curve, settle, z)
+        rec["z_spread"] = z
+        rec["key_rate_durations"] = [
+            {"tenor_years": float(k), "duration": float(d)} for k, d in zip(zc.KEY_TENORS, krd)
+        ]
+    return rec
 
 
 def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
@@ -56,6 +68,14 @@ def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
     raw_bonds = json.loads(bonds_path.read_text())
     market = json.loads(market_path.read_text())
     settle = date.fromisoformat(market["settlement_date"])
+    curve = None
+    if market.get("curve") is not None:
+        try:
+            curve = zc.ZeroCurve.model_validate(market["curve"])
+        except ValidationError as e:
+            msgs = "; ".join(f"{'.'.join(map(str, err['loc'])) or 'curve'}: {err['msg']}" for err in e.errors())
+            print(f"ERROR invalid curve in {market_path}: {msgs}", file=sys.stderr)
+            return 2
 
     sheets: dict[str, TermSheet] = {}
     invalid: dict[str, str] = {}
@@ -72,7 +92,7 @@ def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
         rec = {"id": q.get("id"), "settlement_date": settle.isoformat(), "quote": q}
         try:
             ts = sheets[q["id"]]
-            rec.update(price_quote(ts, settle, q["type"], float(q["value"])))
+            rec.update(price_quote(ts, settle, q["type"], float(q["value"]), curve))
         except KeyError:
             rec["error"] = invalid.get(str(q.get("id")), "no term sheet with this id")
         except ValueError as e:
@@ -84,11 +104,13 @@ def run(bonds_path: Path, market_path: Path, out_dir: Path) -> int:
     (out_dir / "prices.json").write_text(payload + "\n")
 
     ok = [r for r in records if "error" not in r]
-    print(f"{'id':<22}{'clean':>12}{'dirty':>12}{'accrued':>10}{'yield %':>10}{'mod dur':>9}{'dv01':>9}")
+    zhead = f"{'z-spr bp':>10}" if curve is not None else ""
+    print(f"{'id':<22}{'clean':>12}{'dirty':>12}{'accrued':>10}{'yield %':>10}{'mod dur':>9}{'dv01':>9}{zhead}")
     for r in ok:
+        zcol = f"{1e4 * r['z_spread']:>10.2f}" if curve is not None else ""
         print(
             f"{r['id']:<22}{r['clean_price']:>12.6f}{r['dirty_price']:>12.6f}{r['accrued']:>10.6f}"
-            f"{100 * r['yield']:>10.4f}{r['modified_duration']:>9.4f}{r['dv01']:>9.5f}"
+            f"{100 * r['yield']:>10.4f}{r['modified_duration']:>9.4f}{r['dv01']:>9.5f}{zcol}"
         )
     for r in records:
         if "error" in r:

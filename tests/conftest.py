@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 settings.register_profile("ci", derandomize=True, print_blob=True)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 
+from bondengine.curve import ZeroCurve
 from bondengine.schedule import regular_dates
 from bondengine.termsheet import TermSheet
 
@@ -64,3 +65,20 @@ def bond_and_settle(draw, day_counts=DAY_COUNTS, amortizing=False):
 
 
 yields = st.floats(min_value=-0.02, max_value=0.30, allow_nan=False)
+
+
+@st.composite
+def curve_nodes(draw):
+    """Zero-curve nodes as (whole days after settlement, continuous rates): 1-10 nodes
+    out to 40y, rates from -1% to 15%. Whole days keep QuantLib's node times identical."""
+    days = sorted(draw(st.sets(st.integers(1, 40 * 365), min_size=1, max_size=10)))
+    rates = draw(st.lists(st.floats(-0.01, 0.15), min_size=len(days), max_size=len(days)))
+    return days, rates
+
+
+def zero_curve(days: list[int], rates: list[float]) -> ZeroCurve:
+    return ZeroCurve(tenors_years=[d / 365 for d in days], zero_rates=rates, compounding="continuous")
+
+
+curves = curve_nodes().map(lambda nodes: zero_curve(*nodes))
+spreads = st.floats(-0.03, 0.10)

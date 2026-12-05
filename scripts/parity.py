@@ -1,9 +1,9 @@
 """Large-scale differential test vs QuantLib. Writes results/parity.json.
 
-    uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --seed 7
+    uv run python scripts/parity.py --n 50000 --n-amortizing 10000 --n-curve 10000 --seed 7
 
-The amortising cases come from a separate random stream, so the bullet-bond cases
-(and their numbers) do not depend on how many amortising cases are run.
+The amortising and zero-curve cases come from separate random streams, so the
+bullet-bond cases (and their numbers) do not depend on how many of those are run.
 """
 
 import argparse
@@ -18,11 +18,19 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from bondengine import pricing  # noqa: E402
+from bondengine import curve as zc  # noqa: E402
+from bondengine import pricing, solver  # noqa: E402
 from bondengine.compile import compile_bond  # noqa: E402
 from bondengine.schedule import regular_dates  # noqa: E402
 from bondengine.termsheet import TermSheet  # noqa: E402
-from parity_ql import DAY_COUNTS, known_difference, ql_prices  # noqa: E402
+from parity_ql import (  # noqa: E402
+    DAY_COUNTS,
+    known_difference,
+    ql_curve_dirty_price,
+    ql_prices,
+    ql_z_spread,
+    ql_zero_curve,
+)
 
 
 def random_case(rng: np.random.Generator):
@@ -85,10 +93,44 @@ def amortizing_cases(rng: np.random.Generator, n: int):
             yield am, s, y
 
 
+def curve_cases(rng: np.random.Generator, n: int):
+    """Random bond (amortising half the time), random zero curve (1-10 nodes on whole days
+    out to 40y, rates -1%..15%, as conftest.curve_nodes) and a z-spread of -3%..10%."""
+    for _ in range(n):
+        ts, s, _ = random_case(rng)
+        if rng.integers(0, 2):
+            ts = random_amortization(rng, ts) or ts
+        k = int(rng.integers(1, 11))
+        days = sorted(int(d) for d in rng.choice(40 * 365, size=k, replace=False) + 1)
+        rates = [float(r) for r in rng.uniform(-0.01, 0.15, size=k)]
+        yield ts, s, days, rates, float(rng.uniform(-0.03, 0.10))
+
+
+def compare_curve(cases, known: dict) -> tuple[list, list, tuple | None]:
+    errs_p, errs_z, worst = [], [], None
+    for ts, s, days, rates, z in cases:
+        reason = known_difference(ts)
+        if reason:
+            known[reason] = known.get(reason, 0) + 1
+            continue
+        b = compile_bond(ts)
+        curve = zc.ZeroCurve(tenors_years=[d / 365 for d in days], zero_rates=rates, compounding="continuous")
+        q = ql_zero_curve(s, days, rates, until=ts.maturity_date)
+        ep = abs(zc.dirty_price(b, curve, s) - ql_curve_dirty_price(ts, s, q))
+        target = zc.dirty_price(b, curve, s, z)
+        ez = abs(solver.z_spread_from_dirty(b, curve, s, target) - ql_z_spread(ts, s, q, target))
+        errs_p.append(ep)
+        errs_z.append(ez)
+        if worst is None or max(ep, ez) > worst[0]:
+            worst = (max(ep, ez), ts.model_dump(mode="json"), s.isoformat(), {"days": days, "rates": rates}, z)
+    return errs_p, errs_z, worst
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=50_000)
     ap.add_argument("--n-amortizing", type=int, default=10_000)
+    ap.add_argument("--n-curve", type=int, default=10_000)
     ap.add_argument("--seed", type=int, default=7)
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
@@ -100,6 +142,8 @@ def main() -> int:
     am_known: dict[str, int] = {}
     am_p, am_a, am_worst = compare(
         amortizing_cases(np.random.default_rng([args.seed, 1]), args.n_amortizing), None, am_known)
+    cv_known: dict[str, int] = {}
+    cv_p, cv_z, cv_worst = compare_curve(curve_cases(np.random.default_rng([args.seed, 2]), args.n_curve), cv_known)
     out = {
         "cases": args.n, "compared": len(errs_p), "seed": args.seed, "reference": "QuantLib 1.44 BondFunctions",
         "max_abs_dirty_price_error": max(errs_p), "max_abs_accrued_error": max(errs_a),
@@ -120,14 +164,27 @@ def main() -> int:
             "worst_case": None if am_worst is None else {
                 "error": am_worst[0], "term_sheet": am_worst[1], "settle": am_worst[2], "yield": am_worst[3]},
         },
+        "curve": {
+            "cases": args.n_curve, "compared": len(cv_p),
+            "reference": "QuantLib 1.44 ZeroCurve (Linear, Continuous, Actual365Fixed) with "
+                         "DiscountingBondEngine; BondFunctions.zSpread",
+            "max_abs_dirty_price_error": max(cv_p, default=0.0),
+            "max_abs_z_spread_error": max(cv_z, default=0.0),
+            "not_compared_known_convention_differences": cv_known,
+            "worst_case": None if cv_worst is None else {
+                "error": cv_worst[0], "term_sheet": cv_worst[1], "settle": cv_worst[2],
+                "curve_nodes": cv_worst[3], "z_spread": cv_worst[4]},
+        },
         "seconds": round(time.perf_counter() - t0, 2),
     }
     (ROOT / "results").mkdir(exist_ok=True)
     (ROOT / "results" / "parity.json").write_text(json.dumps(out, indent=2) + "\n")
     summary = {k: v for k, v in out.items() if k != "worst_case"}
-    summary["amortizing"] = {k: v for k, v in out["amortizing"].items() if k != "worst_case"}
+    for block in ("amortizing", "curve"):
+        summary[block] = {k: v for k, v in out[block].items() if k != "worst_case"}
     print(json.dumps(summary, indent=2))
-    worst_error = max(out["max_abs_dirty_price_error"], out["amortizing"]["max_abs_dirty_price_error"])
+    worst_error = max(out["max_abs_dirty_price_error"], out["amortizing"]["max_abs_dirty_price_error"],
+                      out["curve"]["max_abs_dirty_price_error"], out["curve"]["max_abs_z_spread_error"])
     return 0 if worst_error < 1e-8 else 1
 
 
