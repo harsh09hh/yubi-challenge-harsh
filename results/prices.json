@@ -34,6 +34,57 @@
     "yield": 0.08386272602214612
   },
   {
+    "accrued": 1.8721917808219177,
+    "clean_price": 101.40000000000002,
+    "convexity": 12.26166643062841,
+    "dirty_price": 103.27219178082194,
+    "dv01": 0.032277667276307764,
+    "id": "NCD-SEBI-865-2030",
+    "macaulay_duration": 3.2537163495638017,
+    "modified_duration": 3.125494551796842,
+    "quote": {
+      "id": "NCD-SEBI-865-2030",
+      "type": "clean_price",
+      "value": 101.4
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.082048965782548
+  },
+  {
+    "accrued": 3.6616438356164385,
+    "clean_price": 100.02460960407876,
+    "convexity": 0.02355901372337076,
+    "dirty_price": 103.68625343969521,
+    "dv01": 0.0004645716943669756,
+    "id": "NCD-SEBI-810-2026",
+    "macaulay_duration": 0.046575342465753455,
+    "modified_duration": 0.04480552425757908,
+    "quote": {
+      "id": "NCD-SEBI-810-2026",
+      "type": "yield",
+      "value": 0.079
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.079
+  },
+  {
+    "accrued": 0.7154696132596685,
+    "clean_price": 100.90931563893582,
+    "convexity": 15.80563034960721,
+    "dirty_price": 101.6247852521955,
+    "dv01": 0.03648939033460994,
+    "id": "ICMA-STUB-2031",
+    "macaulay_duration": 3.718963434489102,
+    "modified_duration": 3.5905995022825032,
+    "quote": {
+      "id": "ICMA-STUB-2031",
+      "type": "yield",
+      "value": 0.0715
+    },
+    "settlement_date": "2026-12-07",
+    "yield": 0.0715
+  },
+  {
     "accrued": 1.511111111111111,
     "clean_price": 100.2998584008823,
     "convexity": 0.4358537406523172,

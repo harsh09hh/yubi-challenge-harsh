@@ -12,6 +12,11 @@ make run
 Builds the Docker image, prices the sample book, runs the full invariant test suite and a
 20,000-bond benchmark. Finishes in well under 3 minutes. Outputs land in `./results/`.
 
+The sample book (`data/sample/`) has eight bonds covering all six day counts and both market
+presets, including a SEBI NCD whose coupons roll off NSE holidays, one whose redemption falls on
+a holiday, and an ACT/ACT ICMA front stub. Two quotes are deliberately bad (an invalid term sheet,
+an unknown id) to show that a bad record produces an error entry and never stops the batch.
+
 Without `make`: `docker build -t yubi-bond-engine . && docker run --rm -v "$PWD/results:/app/results" yubi-bond-engine`
 
 ## Price your own data

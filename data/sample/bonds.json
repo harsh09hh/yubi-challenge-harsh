@@ -1,6 +1,9 @@
 [
-  {"id": "GSEC-718-2033", "issue_date": "2023-07-24", "maturity_date": "2033-07-24", "coupon_rate": 0.0718, "frequency": 2, "day_count": "30/360"},
+  {"id": "GSEC-718-2033", "issue_date": "2023-07-24", "maturity_date": "2033-07-24", "coupon_rate": 0.0718, "market_convention": "RBI_GSEC"},
   {"id": "NCD-AAA-905-2029", "issue_date": "2024-03-15", "maturity_date": "2029-03-15", "coupon_rate": 0.0905, "frequency": 1, "day_count": "ACT/365F", "coupon_roll": "Following", "redemption_roll": "Preceding"},
+  {"id": "NCD-SEBI-865-2030", "issue_date": "2025-09-19", "maturity_date": "2030-09-19", "coupon_rate": 0.0865, "frequency": 2, "face_value": 100000, "market_convention": "SEBI_CORPORATE"},
+  {"id": "NCD-SEBI-810-2026", "issue_date": "2025-06-25", "maturity_date": "2026-12-25", "coupon_rate": 0.0810, "frequency": 2, "market_convention": "SEBI_CORPORATE"},
+  {"id": "ICMA-STUB-2031", "issue_date": "2026-11-02", "maturity_date": "2031-03-17", "coupon_rate": 0.0740, "frequency": 2, "day_count": "ACT/ACT ICMA"},
   {"id": "CP-STUB-2027", "issue_date": "2025-11-03", "maturity_date": "2027-06-30", "coupon_rate": 0.0800, "frequency": 4, "day_count": "ACT/360"},
   {"id": "EOM-30E-2031", "issue_date": "2021-02-28", "maturity_date": "2031-08-31", "coupon_rate": 0.0650, "frequency": 2, "day_count": "30E/360", "end_of_month": true},
   {"id": "ZERO-2028", "issue_date": "2023-01-01", "maturity_date": "2028-01-01", "coupon_rate": 0.0, "frequency": 1, "day_count": "ACT/365F"},
