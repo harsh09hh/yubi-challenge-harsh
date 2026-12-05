@@ -43,7 +43,10 @@ def main(strict: bool) -> int:
     for field in HEADER_FIELDS:
         if field not in sub:
             problems.append(f"SUBMISSION.md: header field missing: {field!r}")
-    words = len(re.findall(r"[A-Za-z0-9][\w.%/+-]*", re.sub(r"<!--.*?-->", "", sub, flags=re.S)))
+    # The higher of two counts: words with letters or digits, and whitespace-separated tokens
+    # (what `wc -w` reports, which also counts table pipes, arrows and bullets).
+    text = re.sub(r"<!--.*?-->", "", sub, flags=re.S)
+    words = max(len(re.findall(r"[A-Za-z0-9][\w.%/+-]*", text)), len(text.split()))
     print(f"SUBMISSION.md: {words}/{MAX_WORDS} words")
     if words > MAX_WORDS:
         problems.append(f"SUBMISSION.md is {words} words (limit {MAX_WORDS})")
