@@ -47,8 +47,8 @@ def main(strict: bool) -> int:
     print(f"SUBMISSION.md: {words}/{MAX_WORDS} words")
     if words > MAX_WORDS:
         problems.append(f"SUBMISSION.md is {words} words (limit {MAX_WORDS})")
-    if strict and re.search(r"TODO|\[(Full Name|URL|College Name)", sub):
-        problems.append("SUBMISSION.md still contains TODO / template placeholders")
+    if strict and re.search(r"TODO|DRAFT|\[(Full Name|URL|College Name)", sub):
+        problems.append("SUBMISSION.md still contains TODO / DRAFT / template placeholders")
 
     readme = (ROOT / "README.md").read_text() if (ROOT / "README.md").exists() else ""
     if "make run" not in "\n".join(readme.splitlines()[:25]):
