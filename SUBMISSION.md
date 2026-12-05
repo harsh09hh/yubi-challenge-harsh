@@ -37,6 +37,15 @@ reduceat/bincount, day-count registry, scalar oracle vs batch engine. -->
 convexity > 0; price->yield->price round trip; par at y = c; batch == scalar to 1e-12.
 Edge cases: stubs, EOM, 31st under 30/360, zero coupon, negative yields, invalid input. -->
 
+Edge cases tested by name in `tests/test_edge_cases.py`, each under all six day counts at
+yields of −1%, 7% and 25%, through the scalar pricer, batch engine, solver, zero curve and
+QuantLib: settlement on the issue date, the day before maturity and a coupon date; Feb-29
+issue and maturity, with and without end-of-month; a one-day stub; a 50-year monthly bond;
+zero coupon; clean prices of 40 and 150; yields at or below −frequency (rejected).
+Input: malformed, non-UTF-8 or NaN JSON, a wrong shape or a bad settlement date stops the
+run (exit 2, nothing written); duplicate ids, unknown ids, invalid term sheets and malformed
+quotes become error records while the rest of the batch is priced.
+
 ## 6. Empirical Benchmarks & Performance Metrics
 
 <!-- From results/benchmarks.json and results/parity.json. State machine, Python, numpy, seed. -->

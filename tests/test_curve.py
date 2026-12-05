@@ -204,4 +204,4 @@ def test_an_invalid_curve_stops_the_run(tmp_path, capsys):
     market["curve"]["zero_rates"][3] = 5.95  # percent instead of decimal
     code, prices = _run_with_market(tmp_path, market)
     assert code == 2 and not prices.exists()
-    assert "invalid curve" in capsys.readouterr().err
+    assert "curve: Value error, zero rates are decimals" in capsys.readouterr().err

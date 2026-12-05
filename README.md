@@ -130,10 +130,25 @@ Quote types: `yield`, `clean_price`, `dirty_price` (prices as % of original face
 * An invalid curve stops the run (exit code 2) before anything is priced, since every
   z-spread would depend on it.
 
-**Output**: `results/prices.json`, one record per quote. An invalid bond or quote yields an
-`error` record and never aborts the batch. With a curve, each priced record also has
-`z_spread` (decimal) and `key_rate_durations` (a list of `{"tenor_years", "duration"}`,
+**Output**: `results/prices.json`, one record per quote, strict JSON with LF line endings on
+every OS (the hash printed after a run is of this file). With a curve, each priced record
+also has `z_spread` (decimal) and `key_rate_durations` (a list of `{"tenor_years", "duration"}`,
 durations in years).
+
+**Bad input**
+* A whole file that cannot be used stops the run with exit code 2 and a one-line message,
+  before anything is priced or written. That covers a file that is missing, not UTF-8 or not
+  valid JSON (`NaN`, `Infinity` and numbers that overflow, such as `1e400`, are not JSON
+  numbers), a bonds file that is not a list, and a market file without a valid
+  `settlement_date`, a `quotes` list or a valid `curve`. A UTF-8 byte-order mark is fine.
+* A bad record only spoils itself: the quote gets an `error` record and the rest of the batch
+  is priced. That covers an unknown id, an invalid term sheet, an **id defined more than once
+  in the bonds file (all its definitions are rejected, since which one was meant is
+  unknowable)**, a quote that is not an object or lacks a valid `id`, `type` or finite
+  `value`, a yield at or below −frequency (where 1 + y/f ≤ 0), and a price no yield or
+  z-spread can reach. Extra fields in a quote are ignored; extra fields in a term sheet are
+  rejected.
+* A bonds-file entry no quote can name (not an object, or no string `id`) is reported on stderr.
 
 ## Compliance with the challenge mandates
 

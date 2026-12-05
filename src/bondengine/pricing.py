@@ -82,10 +82,17 @@ def _pct(bond: CompiledBond, x: float) -> float:
     return x * 100.0 / bond.face
 
 
-def dirty_price(bond: CompiledBond, settle, y: float) -> float:
+def check_yield(bond: CompiledBond, y: float) -> None:
+    """(1 + y/f) is the per-period growth factor: it must be positive for the
+    discount factors (1 + y/f) ** (-f t) to exist."""
     f = bond.frequency
-    if 1 + y / f <= 0:
-        raise ValueError(f"yield {y} invalid for frequency {f}")
+    if not np.isfinite(y) or 1 + y / f <= 0:
+        raise ValueError(f"{bond.id}: yield {y} invalid for frequency {f} (needs 1 + y/f > 0)")
+
+
+def dirty_price(bond: CompiledBond, settle, y: float) -> float:
+    check_yield(bond, y)
+    f = bond.frequency
     cf, t = future_flows(bond, settle)
     return _pct(bond, float(np.sum(cf * (1 + y / f) ** (-f * t))))
 
@@ -109,6 +116,7 @@ class Risk:
 
 def risk(bond: CompiledBond, settle, y: float) -> Risk:
     """Analytic sensitivities: the 'price elasticity' of the bond w.r.t. yield."""
+    check_yield(bond, y)
     f = bond.frequency
     cf, t = future_flows(bond, settle)
     base = 1 + y / f
@@ -125,4 +133,4 @@ def risk(bond: CompiledBond, settle, y: float) -> Risk:
     )
 
 
-__all__ = ["accrued", "accrued_amount", "clean_price", "dirty_price", "risk", "Risk", "future_flows"]
+__all__ = ["accrued", "accrued_amount", "check_yield", "clean_price", "dirty_price", "risk", "Risk", "future_flows"]
