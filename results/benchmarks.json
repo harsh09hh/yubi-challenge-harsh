@@ -1,10 +1,10 @@
 {
   "environment": {
-    "python": "3.12.10",
+    "python": "3.12.16",
     "numpy": "2.5.5",
-    "machine": "AMD64",
+    "machine": "x86_64",
     "cpus": 8,
-    "platform": "Windows-11-10.0.26300-SP0",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
     "threads": "single process, single thread"
   },
   "workload": {
@@ -16,81 +16,81 @@
     "settlement": "2026-12-07"
   },
   "compile": {
-    "total_s": 3.798,
-    "per_bond_us": 189.9
+    "total_s": 6.09,
+    "per_bond_us": 304.5
   },
   "scalar_reference_per_bond_us": {
-    "p50": 96.5,
-    "p99": 365.68
+    "p50": 92.71,
+    "p99": 301.04
   },
   "batch_per_tick_ms": {
-    "p50": 11.785,
-    "p99": 14.682
+    "p50": 11.116,
+    "p99": 18.042
   },
-  "batch_cold_tick_ms": 59.996,
-  "batch_bonds_per_second": 1697073,
-  "speedup_vs_scalar": 177.6,
+  "batch_cold_tick_ms": 46.282,
+  "batch_bonds_per_second": 1799269,
+  "speedup_vs_scalar": 198.8,
   "max_abs_diff_batch_vs_scalar": 5.684341886080802e-14,
   "scaling": [
     {
       "bonds": 1000,
       "cash_flows": 50929,
       "future_cash_flows": 33576,
-      "compile_s": 0.169,
-      "compile_per_bond_us": 169.3,
-      "book_build_s": 0.009,
-      "cold_tick_ms": 2.446,
+      "compile_s": 0.313,
+      "compile_per_bond_us": 313.4,
+      "book_build_s": 0.03,
+      "cold_tick_ms": 3.739,
       "warm_tick_ms": {
-        "p50": 0.451,
-        "p99": 0.823
+        "p50": 0.754,
+        "p99": 4.219
       },
-      "warm_ns_per_future_flow": 13.44,
-      "bonds_per_second": 2215576
+      "warm_ns_per_future_flow": 22.47,
+      "bonds_per_second": 1325424
     },
     {
       "bonds": 10000,
       "cash_flows": 524523,
       "future_cash_flows": 352659,
-      "compile_s": 1.78,
-      "compile_per_bond_us": 178.0,
-      "book_build_s": 0.115,
-      "cold_tick_ms": 38.615,
+      "compile_s": 4.228,
+      "compile_per_bond_us": 422.8,
+      "book_build_s": 0.53,
+      "cold_tick_ms": 101.814,
       "warm_tick_ms": {
-        "p50": 6.364,
-        "p99": 9.14
+        "p50": 11.154,
+        "p99": 43.146
       },
-      "warm_ns_per_future_flow": 18.05,
-      "bonds_per_second": 1571215
+      "warm_ns_per_future_flow": 31.63,
+      "bonds_per_second": 896506
     },
     {
       "bonds": 20000,
       "cash_flows": 1058144,
       "future_cash_flows": 708851,
-      "compile_s": 3.798,
-      "compile_per_bond_us": 189.9,
-      "book_build_s": 0.269,
-      "cold_tick_ms": 59.996,
+      "compile_s": 6.09,
+      "compile_per_bond_us": 304.5,
+      "book_build_s": 0.367,
+      "cold_tick_ms": 46.282,
       "warm_tick_ms": {
-        "p50": 11.785,
-        "p99": 14.682
+        "p50": 11.116,
+        "p99": 18.042
       },
-      "warm_ns_per_future_flow": 16.63,
-      "bonds_per_second": 1697073
+      "warm_ns_per_future_flow": 15.68,
+      "bonds_per_second": 1799269
     },
     {
       "bonds": 100000,
       "cash_flows": 5294229,
       "future_cash_flows": 3546809,
-      "compile_s": 18.746,
-      "compile_per_bond_us": 187.5,
-      "book_build_s": 1.429,
-      "cold_tick_ms": 369.185,
+      "compile_s": 26.785,
+      "compile_per_bond_us": 267.8,
+      "book_build_s": 2.122,
+      "cold_tick_ms": 295.569,
       "warm_tick_ms": {
-        "p50": 71.272,
-        "p99": 90.461
+        "p50": 63.807,
+        "p99": 104.402
       },
-      "warm_ns_per_future_flow": 20.09,
-      "bonds_per_second": 1403080
+      "warm_ns_per_future_flow": 17.99,
+      "bonds_per_second": 1567232
     }
   ]
 }
